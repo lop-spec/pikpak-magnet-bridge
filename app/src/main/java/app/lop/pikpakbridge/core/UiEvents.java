@@ -49,6 +49,9 @@ public final class UiEvents {
 
     public void log(String line) {
         if (line == null) return;
+        try {
+            android.util.Log.i("PikPakBridge", line.length() > 3500 ? line.substring(0, 3500) : line);
+        } catch (Throwable ignored) {}
         synchronized (recentLogs) {
             recentLogs.append(line).append('\n');
             if (recentLogs.length() > MAX_LOG_CHARS) {

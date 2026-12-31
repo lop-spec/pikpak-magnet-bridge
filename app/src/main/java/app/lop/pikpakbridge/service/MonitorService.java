@@ -100,13 +100,20 @@ public class MonitorService extends Service {
         while (running) {
             try {
                 boolean attached = ShellBridge.connectShizuku(this);
-                boolean perm = attached && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+                boolean perm = false;
+                String permDetail = "not-attached";
+                try {
+                    perm = attached && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+                    permDetail = attached ? String.valueOf(Shizuku.checkSelfPermission()) : "binder-null";
+                } catch (Throwable t) {
+                    permDetail = "err:" + t.getMessage();
+                }
+                UiEvents.get().log("监听轮询: binderAttached=" + attached + " permGranted=" + perm + " (" + permDetail + ")");
                 if (!perm) {
                     Notification n = fgNotification("点击打开应用，授予 Shevery/Shizuku 剪贴板特权");
                     NotificationManager nm = getSystemService(NotificationManager.class);
                     if (nm != null) nm.notify(1, n);
                     if (System.currentTimeMillis() - lastAuthNotice > 30000) {
-                        UiEvents.get().log("剪贴板监听等待特权授权：请在应用里点「连接并授权 Shevery/Shizuku」。");
                         lastAuthNotice = System.currentTimeMillis();
                     }
                     Thread.sleep(4000);
