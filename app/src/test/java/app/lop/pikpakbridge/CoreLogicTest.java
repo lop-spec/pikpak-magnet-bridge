@@ -36,6 +36,7 @@ public class CoreLogicTest {
         final List<Object> rows = new ArrayList<>();
         int str(String s) { rows.add(s); return rows.size() - 1; }
         int obj(JSONObject o) { rows.add(o); return rows.size() - 1; }
+        int arr(JSONArray a) { rows.add(a); return rows.size() - 1; }
         void set(int idx, Object o) { rows.set(idx, o); }
         JSONArray build() { JSONArray a = new JSONArray(); for (Object r : rows) a.put(r); return a; }
     }
@@ -62,8 +63,10 @@ public class CoreLogicTest {
         b.set(iChildItem, new JSONObject().put("kind", sKindFile).put("id", sChildId).put("name", sChildName).put("parent_id", sRootId).put("size", sChildSize).put("hash", sHash).put("file_extension", sExt));
 
         int iRootItem = b.obj(new JSONObject().put("kind", sKindF).put("id", sRootId).put("name", sRootName).put("parent_id", sOk).put("size", sChildSize));
-        int iRootMeta = b.obj(new JSONObject().put("title", sRootName).put("share_status", sOk).put("files", new JSONArray().put(iRootItem)));
-        int iChildList = b.obj(new JSONObject().put("share_status", sOk).put("files", new JSONArray().put(iChildItem)));
+        int aRootFiles = b.arr(new JSONArray().put(iRootItem));
+        int aChildFiles = b.arr(new JSONArray().put(iChildItem));
+        int iRootMeta = b.obj(new JSONObject().put("title", sRootName).put("share_status", sOk).put("files", aRootFiles));
+        int iChildList = b.obj(new JSONObject().put("share_status", sOk).put("files", aChildFiles));
 
         b.set(1, new JSONObject().put("$meta", iRootMeta).put("$children", iChildList));
         b.set(0, new JSONObject().put("data", 1));
