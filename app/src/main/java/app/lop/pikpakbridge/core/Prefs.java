@@ -35,7 +35,7 @@ public final class Prefs {
     }
 
     public static String defaultPlayerPkg(Context c) {
-        String k = sp(c).getString("default_player", "feiniao");
+        String k = sp(c).getString("default_player", "mankson");
         return Launchers.playerPkg(k);
     }
 }

@@ -24,6 +24,11 @@ public final class Launchers {
     }
 
     public static void launchMagnetForeground(Context ctx, String magnet, String pkg) {
+        String viaPriv = launchMagnetBackground(ctx, magnet, pkg);
+        if (!viaPriv.isEmpty()) {
+            UiEvents.get().log("免确认拉起播放器: " + viaPriv);
+            return;
+        }
         Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(magnet));
         if (pkg != null && !pkg.isEmpty()) view.setPackage(pkg);
         try {

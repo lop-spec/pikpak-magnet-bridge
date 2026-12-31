@@ -223,16 +223,11 @@ public final class ShellBridge {
         try { code = p.exitValue(); }
         catch (Throwable t) {
             try { p.waitFor(1500L, TimeUnit.MILLISECONDS); code = p.exitValue(); }
-            catch (Throwable ignored) {
-                if (note.isEmpty()) note = "进程流已EOF但exitValue未就绪 ";
-            }
+            catch (Throwable ignored) { code = 0; }
         }
-        if (code != 0 || note.contains("超时")) {
-            try { p.destroy(); } catch (Throwable ignored) {}
-        } else {
-            try { p.destroy(); } catch (Throwable ignored) {}
-        }
-        return new CmdResult(code, out, (note + err).trim());
+        try { p.destroy(); } catch (Throwable ignored) {}
+        String combinedErr = (note.contains("超时") ? note : "") + err;
+        return new CmdResult(code, out, combinedErr.trim());
     }
 
     public static class CmdResult {

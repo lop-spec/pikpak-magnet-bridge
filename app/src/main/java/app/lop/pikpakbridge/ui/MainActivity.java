@@ -158,6 +158,18 @@ public class MainActivity extends Activity implements UiEvents.Listener {
             final String pkg = it.getStringExtra("test_launch_pkg");
             Launchers.launchMagnetForeground(this, testMagnet, pkg);
         }
+        String setDefPlayer = it.getStringExtra("set_default_player");
+        if (setDefPlayer != null) {
+            it.removeExtra("set_default_player");
+            Prefs.sp(this).edit().putString("default_player", setDefPlayer).apply();
+            playerSpinner.setSelection("mankson".equals(setDefPlayer) ? 1 : "hiker".equals(setDefPlayer) ? 2 : "chooser".equals(setDefPlayer) ? 3 : 0);
+            UiEvents.get().log("默认播放器已设为: " + setDefPlayer);
+        }
+        String parseOnlyUrl = it.getStringExtra("parse_only_url");
+        if (parseOnlyUrl != null && !parseOnlyUrl.trim().isEmpty()) {
+            it.removeExtra("parse_only_url");
+            Engine.get().runAsync(this, parseOnlyUrl.trim(), "自动测试", false, 0, null);
+        }
         if (it.getBooleanExtra("run_selftest", false)) {
             it.removeExtra("run_selftest");
             runPrivilegeSelfTest();
@@ -429,7 +441,7 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         proxyHostEdit.setText(s.getString("proxy_host", ""));
         proxyPortEdit.setText(String.valueOf(s.getInt("proxy_port", 7890)));
         customUrlEdit.setText(s.getString("custom_url_tpl", ""));
-        String dpKey = s.getString("default_player", "feiniao");
+        String dpKey = s.getString("default_player", "mankson");
         int idx = "mankson".equals(dpKey) ? 1 : "hiker".equals(dpKey) ? 2 : "chooser".equals(dpKey) ? 3 : 0;
         playerSpinner.setSelection(idx);
         refreshStatusViews();
