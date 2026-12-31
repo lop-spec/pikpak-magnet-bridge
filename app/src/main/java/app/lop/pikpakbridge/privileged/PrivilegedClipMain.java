@@ -23,8 +23,8 @@ public final class PrivilegedClipMain {
     public static void main(String[] args) {
         try {
             out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
-            Looper.prepare();
-            handler = new Handler(Looper.myLooper());
+            Looper.prepareMainLooper();
+            handler = new Handler(Looper.getMainLooper());
 
             Context sysCtx = getSystemContext();
             Context ctx = sysCtx;
@@ -39,11 +39,7 @@ public final class PrivilegedClipMain {
             emitCurrent(true);
 
             listener = () -> emitCurrent(false);
-            try {
-                cm.addPrimaryClipChangedListener(listener, handler);
-            } catch (Throwable t) {
-                try { cm.addPrimaryClipChangedListener(listener); } catch (Throwable ignored) {}
-            }
+            cm.addPrimaryClipChangedListener(listener);
 
             handler.postDelayed(new Runnable() {
                 @Override

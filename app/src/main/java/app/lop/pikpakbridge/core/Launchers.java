@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.widget.Toast;
 
+import app.lop.pikpakbridge.priv.ShellBridge;
+
 public final class Launchers {
     public static final String FEINIAO = "com.feiniaobt";
     public static final String MANKSON = "com.mankson.reader";

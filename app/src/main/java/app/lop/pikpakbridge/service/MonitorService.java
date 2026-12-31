@@ -12,8 +12,6 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.IBinder;
 
-import androidx.annotation.Nullable;
-
 import app.lop.pikpakbridge.R;
 import app.lop.pikpakbridge.core.Engine;
 import app.lop.pikpakbridge.core.Launchers;
@@ -94,7 +92,6 @@ public class MonitorService extends Service {
         super.onDestroy();
     }
 
-    @Nullable
     @Override
     public IBinder onBind(Intent intent) { return null; }
 
@@ -255,7 +252,7 @@ public class MonitorService extends Service {
                 .setStyle(new Notification.BigTextStyle().bigText(text + (magnetText != null ? "\n点下方按钮直接送入下载器：剪贴板也" + (magnetText != null ? "可粘贴" : "") + "" : "")))
                 .setContentIntent(piMain)
                 .setAutoCancel(true)
-                .setSound(null, false)
+                .setSound(null)
                 .setVibrate(new long[]{0});
         if (magnetText != null) {
             String first = magnetText.split("\n")[0];

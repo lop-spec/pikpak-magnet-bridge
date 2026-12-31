@@ -252,6 +252,7 @@ public class MainActivity extends Activity implements UiEvents.Listener {
     }
 
     private Button withOnClick(Button b, View.OnClickListener l) { b.setOnClickListener(l); return b; }
+    private Button withOnClick(Button b) { return b; }
 
     private Button btn(String text, View.OnClickListener l) { Button b = btn(text); b.setOnClickListener(l); return b; }
 
