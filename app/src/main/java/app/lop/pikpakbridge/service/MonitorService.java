@@ -37,6 +37,7 @@ import rikka.shizuku.Shizuku;
 
 public class MonitorService extends Service {
     public static final String ACTION_STOP = "app.lop.pikpakbridge.action.STOP_MONITOR";
+    public static final String ACTION_LAUNCH_TEST = "app.lop.pikpakbridge.action.LAUNCH_TEST";
     private static final String FG_CHANNEL = "bridge_fg_min";
     private static final String RESULT_CHANNEL = "bridge_result_silent";
     private static volatile boolean runningFlag = false;
@@ -58,6 +59,20 @@ public class MonitorService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_LAUNCH_TEST.equals(intent.getAction())) {
+            final String mg = intent.getStringExtra("magnet");
+            final String pkg = intent.getStringExtra("pkg");
+            new Thread(() -> {
+                String msg = Launchers.launchMagnetBackground(this, mg, pkg);
+                UiEvents.get().log("ACTION_LAUNCH_TEST 结果: " + (msg.isEmpty() ? "特权后台拉起未成功，需通知点击" : msg));
+            }, "launch-test").start();
+            if (!running) {
+                running = true;
+                runningFlag = true;
+                startForeground(1, fgNotification("已就绪（剪贴板监听未开启）"));
+            }
+            return START_STICKY;
+        }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             shutdownMonitor();
             return START_NOT_STICKY;
