@@ -758,6 +758,10 @@ public class MainActivity extends Activity implements UiEvents.Listener {
     @Override
     public void onFileMatch(UiEvents.FileMatch match) {
         updateFileCard(match);
+        if (statusLine != null) {
+            statusLine.setText("已匹配 · 绿色「精确匹配」为同字节大小磁力");
+            statusLine.setTextColor(Color.parseColor("#374151"));
+        }
     }
 
     @Override
