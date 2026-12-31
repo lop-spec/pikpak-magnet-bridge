@@ -282,8 +282,8 @@ public class MonitorService extends Service {
                 .setVibrate(new long[]{0});
         if (magnetText != null) {
             String first = magnetText.split("\n")[0];
-            b.addAction(0, "送入飞鸟下载器", actionPi("feiniao", first, 101));
-            b.addAction(0, "送入磁力猫播放", actionPi("mankson", first, 102));
+            b.addAction(0, "磁力猫播", actionPi("mankson", first, 102));
+            b.addAction(0, "飞鸟下载器", actionPi("feiniao", first, 101));
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(1001, b.build());

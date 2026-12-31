@@ -184,11 +184,22 @@ public final class MagnetMatcher {
             if (b.score != a.score) return Integer.compare(b.score, a.score);
             return Long.compare(b.seeders, a.seeders);
         });
-        if (!options.includeNonExact) {
-            List<Candidate> filtered = new ArrayList<>();
-            for (Candidate c : out) if (c.exactSize || c.totalSizeMatch) filtered.add(c);
-            out = filtered;
+        List<Candidate> exacts = new ArrayList<>();
+        List<Candidate> others = new ArrayList<>();
+        for (Candidate c : out) {
+            if (c.exactSize) exacts.add(c); else others.add(c);
         }
+        List<Candidate> trimmed = new ArrayList<>();
+        int limExact = Math.min(5, exacts.size());
+        for (int i = 0; i < limExact; i++) trimmed.add(exacts.get(i));
+        int room = 3;
+        if (trimmed.isEmpty()) {
+            for (Candidate c : others) {
+                if (room <= 0) break;
+                if (c.nameScore >= 35) { trimmed.add(c); room--; }
+            }
+        }
+        out = trimmed;
         long exactCount = out.stream().filter(c -> c.exactSize).count();
         logs.add("匹配结果: 精确字节匹配 " + exactCount + " 个，展示候选共 " + out.size() + " 个（可开启“显示大小不同的同名候选”查看更多）。");
         return out;
@@ -297,7 +308,7 @@ public final class MagnetMatcher {
                         }
                     }
                     if (bestExact != null) {
-                        String label = "精确字节匹配 (" + bestExact.size + " B" + (bestNameScore >= 45 ? "，文件名吻合" : "，仅大小吻合") + ")";
+                        String label = "精确匹配 · 字节大小完全一致";
                         local.add(new Candidate(
                                 buildMagnet(t.hash, bestExact.path.isEmpty() ? t.name : lastSegment(bestExact.path)),
                                 t.hash, t.name, bestExact.path, bestExact.size,

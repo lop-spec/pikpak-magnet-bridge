@@ -3,30 +3,31 @@ package app.lop.pikpakbridge.ui;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.EditText;
+import android.view.Window;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -42,707 +43,734 @@ import app.lop.pikpakbridge.priv.ShellBridge;
 import app.lop.pikpakbridge.service.MonitorService;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends Activity implements UiEvents.Listener {
-    private LinearLayout root;
-    private EditText inputEdit;
-    private CheckBox showAllCb, nonExactCb, autoWriteCb, autoLaunchCb, useApibayCb, useDmhyCb, proxyForPikpakCb, proxySocksCb;
-    private EditText proxyHostEdit, proxyPortEdit, customUrlEdit;
-    private Spinner playerSpinner;
-    private TextView privStatusTv, logTv, shareSummaryTv;
-    private Button monitorBtn;
-    private LinearLayout filesContainer, candidatesDirectContainer;
-    private final Map<String, LinearLayout> fileCardContainers = new HashMap<>();
-    private final Map<String, EditText> fileQueryInputs = new HashMap<>();
-    private final Map<String, PFile> knownFiles = new HashMap<>();
+    private static final int BG = Color.parseColor("#F4F6FB");
+    private static final int CARD = Color.WHITE;
+    private static final int INK = Color.parseColor("#111827");
+    private static final int MUTED = Color.parseColor("#6B7280");
+    private static final int PRIMARY = Color.parseColor("#4F46E5");
+    private static final int PRIMARY_SOFT = Color.parseColor("#EEF2FF");
+
+    private TextView monitorPill, statusLine;
+    private LinearLayout inputEditHolder;
+    private android.widget.EditText inputEdit;
+    private LinearLayout resultsBox;
+    private final Map<String, LinearLayout> fileStateBoxes = new LinkedHashMap<>();
+    private final List<PFile> currentFiles = new ArrayList<>();
+    private int visibleCount = 6;
+    private String currentShareTitle = "";
+    private String currentOrigin = "";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable statusRefreshRunnable = new Runnable() {
-        @Override
-        public void run() {
-            refreshStatusViews();
-            mainHandler.postDelayed(this, 3000);
+    private final Runnable monitorTick = new Runnable() {
+        @Override public void run() {
+            updateMonitorPill();
+            mainHandler.postDelayed(this, 3000L);
         }
     };
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
-    private GradientDrawable cardBg(int color, int radiusDp) {
+    private GradientDrawable round(int color, int radiusDp) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(dp(radiusDp));
-        g.setStroke(dp(1), Color.parseColor("#DCE3EC"));
         return g;
+    }
+
+    private GradientDrawable outlined(int fill, int stroke, int radiusDp) {
+        GradientDrawable g = round(fill, radiusDp);
+        g.setStroke(dp(1), stroke);
+        return g;
+    }
+
+    private LinearLayout cardBox() {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setBackground(round(CARD, 20));
+        b.setElevation(dp(3));
+        b.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, dp(12));
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private TextView text(String s, float sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLineSpacing(dp(2), 1.08f);
+        return t;
+    }
+
+    private TextView pill(String label, int bgColor, int fgColor, View.OnClickListener l) {
+        TextView t = text(label, 13, fgColor, true);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setPadding(dp(14), dp(9), dp(14), dp(9));
+        GradientDrawable bg = round(bgColor, 100);
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(Color.argb(40, fgColor >> 16 & 255, fgColor >> 8 & 255, fgColor & 255)), bg, round(Color.WHITE, 100));
+        t.setBackground(bg);
+        if (Build.VERSION.SDK_INT >= 23) t.setForeground(ripple);
+        t.setClickable(true);
+        t.setFocusable(true);
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, dp(8), 0);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private TextView flexPill(String label, int bgColor, int fgColor, float weight, View.OnClickListener l) {
+        TextView t = pill(label, bgColor, fgColor, l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight);
+        lp.setMargins(0, 0, weight > 0 ? dp(8) : 0, 0);
+        if (weight == 1 && l != null) lp.setMargins(dp(4), 0, dp(4), 0);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private LinearLayout hRow() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(8), 0, 0);
+        r.setLayoutParams(lp);
+        return r;
+    }
+
+    private TextView badge(String label, int bg, int fg) {
+        TextView b = text(label, 11, fg, true);
+        b.setBackground(round(bg, 100));
+        b.setPadding(dp(9), dp(3), dp(9), dp(3));
+        b.setSingleLine(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, dp(6), dp(4));
+        b.setLayoutParams(lp);
+        return b;
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         ShellBridge.ensureListeners();
-        requestNotificationPermissionIfNeeded();
+        requestNotifPerm();
+
+        Window w = getWindow();
+        w.setStatusBarColor(BG);
+        w.setNavigationBarColor(BG);
+        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
 
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Color.parseColor("#F3F5F8"));
-        root = new LinearLayout(this);
+        sv.setBackgroundColor(BG);
+        sv.setClipToPadding(false);
+        LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(12);
-        root.setPadding(pad, pad, pad, dp(48));
+        root.setPadding(dp(16), dp(20), dp(16), dp(36));
         sv.addView(root);
         setContentView(sv);
 
-        buildHeader();
-        buildInputSection();
-        buildPrivilegeSection();
-        buildMonitorSection();
-        buildSourcesSection();
-        buildResultsSection();
-        buildLogSection();
+        // Header: title + monitor pill + menu
+        LinearLayout header = hRow();
+        header.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView title = text("磁力桥", 26, INK, true);
+        titleCol.addView(title);
+        TextView sub = text("复制链接，秒找磁力，一键去播", 13, MUTED, false);
+        sub.setPadding(0, dp(2), 0, 0);
+        titleCol.addView(sub);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        monitorPill = pill("● 监听中", Color.parseColor("#DCFCE7"), Color.parseColor("#15803D"), v -> toggleMonitor());
+        monitorPill.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        header.addView(monitorPill);
+
+        TextView more = text("⋯", 24, INK, true);
+        more.setGravity(Gravity.CENTER);
+        more.setPadding(dp(10), 0, dp(2), 0);
+        more.setOnClickListener(this::showOverflowMenu);
+        header.addView(more);
+        root.addView(header);
+
+        TextView hint = text("支持 PikPak 分享链接、磁力链接，也可从浏览器/网盘直接「分享」到这里。无 BT 哈希的文件按精确字节大小匹配真实磁力。", 12, MUTED, false);
+        hint.setPadding(dp(2), dp(8), dp(2), dp(14));
+        root.addView(hint);
+
+        // Input card
+        LinearLayout inputCard = cardBox();
+        inputEdit = new android.widget.EditText(this);
+        inputEdit.setHint("粘贴 PikPak 链接或磁力链接…");
+        inputEdit.setHintTextColor(Color.parseColor("#9CA3AF"));
+        inputEdit.setTextColor(INK);
+        inputEdit.setTextSize(14);
+        inputEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        inputEdit.setMinLines(2);
+        inputEdit.setMaxLines(4);
+        inputEdit.setGravity(Gravity.TOP);
+        inputEdit.setBackground(round(Color.parseColor("#F3F4F6"), 14));
+        inputEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
+        inputCard.addView(inputEdit);
+
+        LinearLayout btnRow = hRow();
+        TextView pasteRun = flexPill("粘贴并转换", PRIMARY, Color.WHITE, 1.3f, v -> {
+            String clip = readClip();
+            if (!clip.trim().isEmpty()) {
+                inputEdit.setText(clip);
+                inputEdit.setSelection(inputEdit.length());
+                runConvert(clip);
+            } else {
+                Toast.makeText(this, "剪贴板为空，请先复制链接", Toast.LENGTH_SHORT).show();
+            }
+        });
+        TextView convertBtn = flexPill("转换", PRIMARY_SOFT, PRIMARY, 1f, v -> {
+            savePrefsHidden();
+            runConvert(inputEdit.getText().toString());
+        });
+        LinearLayout.LayoutParams r1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f);
+        r1.setMargins(0, 0, dp(8), 0);
+        pasteRun.setLayoutParams(r1);
+        LinearLayout.LayoutParams r2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        r2.setMargins(dp(4), 0, 0, 0);
+        convertBtn.setLayoutParams(r2);
+        btnRow.addView(pasteRun);
+        btnRow.addView(convertBtn);
+        inputCard.addView(btnRow);
+        root.addView(inputCard);
+
+        statusLine = text("", 13, PRIMARY, true);
+        statusLine.setPadding(dp(4), 0, dp(4), dp(8));
+        statusLine.setVisibility(View.GONE);
+        root.addView(statusLine);
+
+        // Results container
+        resultsBox = new LinearLayout(this);
+        resultsBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(resultsBox);
+        renderEmptyState();
 
         UiEvents.get().addListener(this);
-        loadSettingsToViews();
-        logTv.setText(UiEvents.get().recentLogsText());
+        Prefs.sp(this).edit().putBoolean("auto_write_clip", true).putBoolean("include_non_exact", true).apply();
 
         if (Engine.get().lastShare != null) {
-            renderShareResult(Engine.get().lastShare, Engine.get().lastShareOrigin);
-            for (UiEvents.FileMatch fm : Engine.get().cachedMatches.values()) renderMatchIntoCard(fm);
+            showShareResult(Engine.get().lastShareOrigin, Engine.get().lastShare, true);
+            for (PFile f : currentFiles) {
+                UiEvents.FileMatch fm = Engine.get().cachedMatches.get(f.id);
+                if (fm != null) updateFileCard(fm);
+            }
         }
+        handleIntent(getIntent());
+        updateMonitorPill();
+        mainHandler.postDelayed(monitorTick, 2500L);
+    }
 
-        handleIntent(getIntent(), true);
-        mainHandler.postDelayed(statusRefreshRunnable, 500);
+    private void requestNotifPerm() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            try { requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 5); } catch (Exception ignored) {}
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleIntent(intent, true);
+        handleIntent(intent);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        refreshStatusViews();
+        updateMonitorPill();
     }
 
     @Override
     protected void onDestroy() {
         UiEvents.get().removeListener(this);
-        mainHandler.removeCallbacks(statusRefreshRunnable);
+        mainHandler.removeCallbacks(monitorTick);
         super.onDestroy();
     }
 
-    private void requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            try { requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 5); } catch (Exception ignored) {}
-        }
-    }
-
-    private void handleIntent(Intent it, boolean fromCreate) {
+    private void handleIntent(Intent it) {
         if (it == null) return;
         if (it.getBooleanExtra("run_grant_shizuku", false)) {
             it.removeExtra("run_grant_shizuku");
             ShellBridge.connectShizuku(this);
-            mainHandler.postDelayed(() -> ShellBridge.requestShizukuPermission(this), 600L);
+            mainHandler.postDelayed(() -> ShellBridge.requestShizukuPermission(this), 500L);
         }
         if (it.getBooleanExtra("run_grant_dhizuku", false)) {
             it.removeExtra("run_grant_dhizuku");
-            mainHandler.postDelayed(() -> ShellBridge.requestDhizukuPermission(this), 600L);
+            mainHandler.postDelayed(() -> ShellBridge.requestDhizukuPermission(this), 500L);
         }
         String testMagnet = it.getStringExtra("test_launch_magnet");
         if (testMagnet != null && !testMagnet.isEmpty()) {
             it.removeExtra("test_launch_magnet");
-            final String pkg = it.getStringExtra("test_launch_pkg");
-            Launchers.launchMagnetForeground(this, testMagnet, pkg);
+            Launchers.launchMagnetForeground(this, testMagnet, it.getStringExtra("test_launch_pkg"));
         }
-        String setDefPlayer = it.getStringExtra("set_default_player");
-        if (setDefPlayer != null) {
+        String setDef = it.getStringExtra("set_default_player");
+        if (setDef != null) {
             it.removeExtra("set_default_player");
-            Prefs.sp(this).edit().putString("default_player", setDefPlayer).apply();
-            playerSpinner.setSelection("mankson".equals(setDefPlayer) ? 1 : "hiker".equals(setDefPlayer) ? 2 : "chooser".equals(setDefPlayer) ? 3 : 0);
-            UiEvents.get().log("默认播放器已设为: " + setDefPlayer);
+            Prefs.sp(this).edit().putString("default_player", setDef).apply();
+            UiEvents.get().log("默认播放器已设为: " + setDef);
         }
-        String parseOnlyUrl = it.getStringExtra("parse_only_url");
-        if (parseOnlyUrl != null && !parseOnlyUrl.trim().isEmpty()) {
+        String parseOnly = it.getStringExtra("parse_only_url");
+        if (parseOnly != null && !parseOnly.trim().isEmpty()) {
             it.removeExtra("parse_only_url");
-            Engine.get().runAsync(this, parseOnlyUrl.trim(), "自动测试", false, 0, null);
+            runConvert(parseOnly.trim(), false);
         }
         if (it.getBooleanExtra("run_selftest", false)) {
             it.removeExtra("run_selftest");
-            runPrivilegeSelfTest();
+            runSelftest();
         }
-        String action = it.getAction();
+
         String text = null;
-        if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_PROCESS_TEXT.equals(action)) {
-            Object ex = it.getExtras() != null ? it.getExtras().get(Intent.EXTRA_TEXT) : null;
-            if (ex == null) ex = it.getStringExtra(Intent.EXTRA_PROCESS_TEXT);
-            if (ex == null) ex = it.getStringExtra(Intent.EXTRA_TEXT);
-            if (ex != null) text = ex.toString();
+        String act = it.getAction();
+        if (Intent.ACTION_SEND.equals(act) || Intent.ACTION_PROCESS_TEXT.equals(act)) {
+            if (it.getStringExtra(Intent.EXTRA_TEXT) != null) text = it.getStringExtra(Intent.EXTRA_TEXT);
+            if (text == null) text = it.getStringExtra(Intent.EXTRA_PROCESS_TEXT);
         }
-        String tileClip = it.getStringExtra("clipboard_text");
-        boolean tileAuto = it.getBooleanExtra("auto_run", false);
-        if (tileClip != null && !tileClip.trim().isEmpty()) {
-            inputEdit.setText(tileClip);
-            inputEdit.setSelection(inputEdit.length());
-            if (tileAuto) runInput(true);
-        } else if (text != null && !text.trim().isEmpty()) {
+        String clipExtra = it.getStringExtra("clipboard_text");
+        if (clipExtra != null && !clipExtra.trim().isEmpty()) {
+            text = clipExtra;
+        }
+        if (text != null && !text.trim().isEmpty()) {
             inputEdit.setText(text);
             inputEdit.setSelection(inputEdit.length());
-            UiEvents.get().log("收到系统分享文本，自动开始解析并匹配。");
-            runInput(true);
+            runConvert(text);
         }
     }
 
-    private TextView tv(String text, int sp, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(sp);
-        t.setTextColor(color);
-        if (bold) t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(3), 0, dp(3));
-        return t;
+    private void savePrefsHidden() {
+        // Clean fixed defaults; no user-facing option clutter.
+        Prefs.sp(this).edit().putBoolean("auto_write_clip", true).putBoolean("include_non_exact", true).apply();
     }
 
-    private Button btn(String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextSize(13);
-        b.setMinHeight(dp(38));
-        b.setMinimumHeight(dp(38));
-        b.setPadding(dp(8), dp(4), dp(8), dp(4));
-        return b;
+    private void runConvert(String text) {
+        runConvert(text, true);
     }
 
-    private LinearLayout card(String title) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(cardBg(Color.WHITE, 10));
-        box.setPadding(dp(12), dp(10), dp(12), dp(12));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, dp(10));
-        box.setLayoutParams(lp);
-        if (title != null) box.addView(tv(title, 15, Color.parseColor("#1A237E"), true));
-        return box;
-    }
-
-    private LinearLayout row(View... views) {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.topMargin = dp(4);
-        r.setLayoutParams(rp);
-        for (View v : views) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(dp(2), 0, dp(2), 0);
-            r.addView(v, lp);
+    private void runConvert(String text, boolean autoMatch) {
+        if (text == null || text.trim().isEmpty()) {
+            Toast.makeText(this, "先粘贴一个链接吧", Toast.LENGTH_SHORT).show();
+            return;
         }
-        return r;
-    }
-
-    private EditText edit(String hint, String val, boolean multiline) {
-        EditText e = new EditText(this);
-        e.setHint(hint);
-        e.setText(val);
-        e.setTextSize(13);
-        e.setInputType(InputType.TYPE_CLASS_TEXT | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        if (multiline) e.setMinLines(3);
-        e.setBackgroundColor(Color.parseColor("#F7F9FC"));
-        e.setPadding(dp(10), dp(8), dp(10), dp(8));
-        return e;
-    }
-
-    private void buildHeader() {
-        TextView h = tv("PikPak 磁力桥", 20, Color.parseColor("#0D47A1"), true);
-        root.addView(h);
-        root.addView(tv("支持：1) 直接提取链接里的磁力；2) 抓取 PikPak 公开分享的文件与精确字节大小（国内直连、免登录），在磁力索引里按同字节大小匹配磁力；3) 一键发送飞鸟/磁力猫播放器；4) 通过 Shevery/Shizuku 或 Dhizuku 后台接管剪贴板。", 12, Color.parseColor("#455A64"), false));
-        root.addView(tv("说明：PikPak 文件本身不含 BT 哈希，无法凭空逆向出磁力；本应用用精确字节大小+文件名匹配出真实存在的磁力，绝不伪造磁力。", 12, Color.parseColor("#8D6E63"), false));
-    }
-
-    private void buildInputSection() {
-        LinearLayout c = card("输入或分享 PikPak 链接");
-        inputEdit = edit("粘贴 https://mypikpak.com/s/... 分享链接或 magnet 链接", "", true);
-        c.addView(inputEdit);
-        Button b1 = withOnClick(btn("粘贴剪贴板"), v -> pasteFromClipboard());
-        Button b2 = withOnClick(btn("解析链接"), v -> runInput(false));
-        Button b3 = withOnClick(btn("解析并匹配前5视频"), v -> runInput(true));
-        c.addView(row(b1, b2, b3));
-
-        showAllCb = new CheckBox(this);
-        showAllCb.setText("显示非视频文件（默认只自动匹配视频）");
-        showAllCb.setTextSize(13);
-        c.addView(showAllCb);
-        nonExactCb = new CheckBox(this);
-        nonExactCb.setText("显示大小不同的同名候选（用于手动挑选，不作为自动匹配依据）");
-        nonExactCb.setTextSize(13);
-        c.addView(nonExactCb);
-        root.addView(c);
-    }
-
-    private Button withOnClick(Button b, View.OnClickListener l) { b.setOnClickListener(l); return b; }
-    private Button withOnClick(Button b) { return b; }
-
-    private Button btn(String text, View.OnClickListener l) { Button b = btn(text); b.setOnClickListener(l); return b; }
-
-    private void buildPrivilegeSection() {
-        LinearLayout c = card("特权后端（Shevery/Shizuku + Dhizuku 兼容）");
-        privStatusTv = tv("状态读取中…", 12, Color.parseColor("#37474F"), false);
-        privStatusTv.setTextIsSelectable(true);
-        c.addView(privStatusTv);
-        c.addView(row(
-                withOnClick(btn("授权 Shevery/Shizuku", v -> {
-                    saveSettingsFromViews();
-                    ShellBridge.connectShizuku(this);
-                    ShellBridge.requestShizukuPermission(this);
-                    mainHandler.postDelayed(this::refreshStatusViews, 2000);
-                })),
-                withOnClick(btn("授权 Dhizuku", v -> {
-                    ShellBridge.requestDhizukuPermission(this);
-                    mainHandler.postDelayed(this::refreshStatusViews, 2000);
-                })),
-                withOnClick(btn("特权自检", v -> runPrivilegeSelfTest()))
-        ));
-        root.addView(c);
-    }
-
-    private void buildMonitorSection() {
-        LinearLayout c = card("剪贴板自动接管（后台复制 PikPak 链接即转换）");
-        autoWriteCb = new CheckBox(this);
-        autoWriteCb.setText("自动把“精确字节匹配”的磁力写回剪贴板（默认开）");
-        autoWriteCb.setTextSize(13);
-        c.addView(autoWriteCb);
-
-        autoLaunchCb = new CheckBox(this);
-        autoLaunchCb.setText("自动拉起默认磁力播放器（默认关；开启后优先用特权后台静默拉起）");
-        autoLaunchCb.setTextSize(13);
-        c.addView(autoLaunchCb);
-
+        savePrefsHidden();
+        text = text.trim();
+        inputEdit.setText(text);
+        statusLine.setVisibility(View.VISIBLE);
+        statusLine.setText("正在解析并匹配磁力…");
+        // Clear stale file cards immediately so user sees fresh progress
+        resultsBox.removeAllViews();
+        fileStateBoxes.clear();
+        currentFiles.clear();
+        visibleCount = 6;
+        ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminateTintList(ColorStateList.valueOf(PRIMARY));
+        LinearLayout box = cardBox();
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
-        TextView lab = tv("默认播放器:", 13, Color.DKGRAY, false);
-        r.addView(lab, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        playerSpinner = new Spinner(this);
-        String[] items = {"飞鸟下载器", "磁力猫播放器(mankson)", "海阔视界", "系统选择器"};
-        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items);
-        playerSpinner.setAdapter(ad);
-        r.addView(playerSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        c.addView(r);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.addView(pb, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        TextView t = text("正在读取分享目录并匹配磁力，请稍候…", 14, MUTED, false);
+        t.setPadding(dp(12), 0, 0, 0);
+        r.addView(t);
+        box.addView(r);
+        resultsBox.addView(box);
 
-        monitorBtn = btn("开启剪贴板自动接管");
-        monitorBtn.setOnClickListener(v -> toggleMonitor());
-        c.addView(monitorBtn);
-
-        LinearLayout quickRow = row(
-                withOnClick(btn("用剪贴板调飞鸟", v -> launchFromClipboardTo(Launchers.FEINIAO))),
-                withOnClick(btn("用剪贴板调磁力猫播", v -> launchFromClipboardTo(Launchers.MANKSON))),
-                withOnClick(btn("打开磁力猫搜索", v -> Launchers.openCatWithKeyword(this, inputEdit.getText().toString().trim())))
-        );
-        c.addView(quickRow);
-        root.addView(c);
+        Engine.get().runAsync(this, text, "手动转换", autoMatch, 6, null);
     }
 
-    private void buildSourcesSection() {
-        LinearLayout c = card("磁力搜索源与代理设置（保存后立即生效）");
-        useApibayCb = new CheckBox(this);
-        useApibayCb.setText("启用 Apibay 直连源（支持英文/型号关键词，按文件精确字节大小核验）");
-        useApibayCb.setTextSize(13);
-        c.addView(useApibayCb);
-
-        useDmhyCb = new CheckBox(this);
-        useDmhyCb.setText("启用 DMHY 中文 RSS 源（中文标题友好，通常需要下方代理）");
-        useDmhyCb.setTextSize(13);
-        c.addView(useDmhyCb);
-
-        LinearLayout ph = new LinearLayout(this);
-        ph.setOrientation(LinearLayout.HORIZONTAL);
-        proxyHostEdit = edit("代理主机(如 127.0.0.1)", "", false);
-        proxyPortEdit = edit("端口(如 7890)", "", false);
-        proxyPortEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        LinearLayout.LayoutParams hp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f);
-        LinearLayout.LayoutParams hp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ph.addView(proxyHostEdit, hp1);
-        ph.addView(proxyPortEdit, hp2);
-        c.addView(ph);
-
-        proxySocksCb = new CheckBox(this);
-        proxySocksCb.setText("使用 SOCKS5 代理（不勾则 HTTP 代理）");
-        proxySocksCb.setTextSize(12);
-        c.addView(proxySocksCb);
-
-        proxyForPikpakCb = new CheckBox(this);
-        proxyForPikpakCb.setText("PikPak 网页解析也走上方代理（默认关，国内直连可抓文件名与大小）");
-        proxyForPikpakCb.setTextSize(12);
-        c.addView(proxyForPikpakCb);
-
-        customUrlEdit = edit("自定义磁力搜索网址模板（可选），用 {q} 代表搜索词", "", false);
-        c.addView(customUrlEdit);
-
-        c.addView(withOnClick(btn("保存源与代理设置"), v -> {
-            saveSettingsFromViews();
-            Toast.makeText(this, "设置已保存", Toast.LENGTH_SHORT).show();
-            refreshStatusViews();
-        }));
-        root.addView(c);
+    private void renderEmptyState() {
+        LinearLayout box = cardBox();
+        TextView t = text("还没有结果\n\n点上方「粘贴并转换」马上开始；开启右上角「监听中」后，在浏览器或其他 App 里复制 PikPak 分享链接，就会自动转换并写回磁力。", 14, MUTED, false);
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.addView(t);
+        resultsBox.addView(box);
     }
 
-    private void buildResultsSection() {
-        LinearLayout c = card("解析与匹配结果");
-        shareSummaryTv = tv("尚未解析链接。可直接在上方粘贴，或在浏览器复制链接后开启剪贴板接管。", 13, Color.parseColor("#546E7A"), false);
-        c.addView(shareSummaryTv);
-
-        LinearLayout actionRow = row(
-                withOnClick(btn("匹配当前前5视频", v -> matchTopCurrent(5, false))),
-                withOnClick(btn("匹配更多(最多15)", v -> matchTopCurrent(15, false)))
-        );
-        c.addView(actionRow);
-
-        candidatesDirectContainer = new LinearLayout(this);
-        candidatesDirectContainer.setOrientation(LinearLayout.VERTICAL);
-        c.addView(candidatesDirectContainer);
-
-        filesContainer = new LinearLayout(this);
-        filesContainer.setOrientation(LinearLayout.VERTICAL);
-        c.addView(filesContainer);
-        root.addView(c);
+    private void showShareResult(String origin, PikPakParser.ShareResult sr) {
+        showShareResult(origin, sr, false);
     }
 
-    private void buildLogSection() {
-        LinearLayout c = card("运行日志（不记录你的无关剪贴板内容）");
-        c.addView(row(
-                withOnClick(btn("刷新特权状态", v -> refreshStatusViews())),
-                withOnClick(btn("复制日志", v -> {
-                    Launchers.copyText(this, logTv.getText().toString());
-                    Toast.makeText(this, "日志已复制", Toast.LENGTH_SHORT).show();
-                })),
-                withOnClick(btn("清空日志", v -> logTv.setText("")))
-        ));
-        logTv = tv("", 11, Color.parseColor("#263238"), false);
-        logTv.setTypeface(android.graphics.Typeface.MONOSPACE);
-        logTv.setTextIsSelectable(true);
-        logTv.setBackgroundColor(Color.parseColor("#F5F7FA"));
-        logTv.setPadding(dp(8), dp(8), dp(8), dp(8));
-        c.addView(logTv);
-        root.addView(c);
+    private void showShareResult(String origin, PikPakParser.ShareResult sr, boolean keepProgress) {
+        resultsBox.removeAllViews();
+        fileStateBoxes.clear();
+        currentFiles.clear();
+        currentShareTitle = sr.title;
+        currentOrigin = origin;
+
+        if (sr.files.isEmpty()) {
+            statusLine.setVisibility(View.VISIBLE);
+            statusLine.setText("解析完成，但没有拿到公开文件列表");
+            LinearLayout box = cardBox();
+            box.addView(text(sr.title.isEmpty() ? "分享不可公开读取" : sr.title, 15, INK, true));
+            TextView msg = text("PikPak 状态：" + (sr.shareStatus.isEmpty() ? "无公开文件" : sr.shareStatus + " " + sr.shareStatusText) +
+                    "\n可能是需要提取码、分享已失效或已被锁区限制。\n可以直接在 PikPak 里转存，或把里面的磁力链接复制过来。", 13, MUTED, false);
+            msg.setPadding(0, dp(8), 0, dp(8));
+            box.addView(msg);
+            resultsBox.addView(box);
+            return;
+        }
+
+        List<PFile> videos = new ArrayList<>();
+        List<PFile> others = new ArrayList<>();
+        for (PFile f : sr.files) { if (f.isVideo()) videos.add(f); else others.add(f); }
+        videos.sort((a, b) -> Long.compare(b.size, a.size));
+        others.sort((a, b) -> Long.compare(b.size, a.size));
+        currentFiles.addAll(videos);
+        currentFiles.addAll(others);
+
+        statusLine.setVisibility(View.VISIBLE);
+        statusLine.setText(videos.size() + " 个视频已就绪，正在为你匹配磁力…");
+        renderFileCardsUpTo(Math.min(6, currentFiles.size()));
     }
 
-    private void loadSettingsToViews() {
-        SharedPreferences s = Prefs.sp(this);
-        showAllCb.setChecked(s.getBoolean("show_all_files", false));
-        nonExactCb.setChecked(s.getBoolean("include_non_exact", false));
-        autoWriteCb.setChecked(s.getBoolean("auto_write_clip", true));
-        autoLaunchCb.setChecked(s.getBoolean("auto_launch_player", false));
-        useApibayCb.setChecked(s.getBoolean("use_apibay", true));
-        useDmhyCb.setChecked(s.getBoolean("use_dmhy", false));
-        proxyForPikpakCb.setChecked(s.getBoolean("proxy_for_pikpak", false));
-        proxySocksCb.setChecked(s.getBoolean("proxy_socks", false));
-        proxyHostEdit.setText(s.getString("proxy_host", ""));
-        proxyPortEdit.setText(String.valueOf(s.getInt("proxy_port", 7890)));
-        customUrlEdit.setText(s.getString("custom_url_tpl", ""));
-        String dpKey = s.getString("default_player", "mankson");
-        int idx = "mankson".equals(dpKey) ? 1 : "hiker".equals(dpKey) ? 2 : "chooser".equals(dpKey) ? 3 : 0;
-        playerSpinner.setSelection(idx);
-        refreshStatusViews();
-    }
+    private void renderFileCardsUpTo(int count) {
+        // Rebuild cards from currentFiles[0..count) plus preserve cached states
+        resultsBox.removeAllViews();
+        fileStateBoxes.clear();
 
-    private void saveSettingsFromViews() {
-        String[] keys = {"feiniao", "mankson", "hiker", "chooser"};
-        String pk = keys[Math.max(0, Math.min(3, playerSpinner.getSelectedItemPosition()))];
-        int port = 0;
-        try { port = Integer.parseInt(proxyPortEdit.getText().toString().trim()); } catch (Exception ignored) {}
-        Prefs.sp(this).edit()
-                .putBoolean("show_all_files", showAllCb.isChecked())
-                .putBoolean("include_non_exact", nonExactCb.isChecked())
-                .putBoolean("auto_write_clip", autoWriteCb.isChecked())
-                .putBoolean("auto_launch_player", autoLaunchCb.isChecked())
-                .putBoolean("use_apibay", useApibayCb.isChecked())
-                .putBoolean("use_dmhy", useDmhyCb.isChecked())
-                .putBoolean("proxy_for_pikpak", proxyForPikpakCb.isChecked())
-                .putBoolean("proxy_socks", proxySocksCb.isChecked())
-                .putString("proxy_host", proxyHostEdit.getText().toString().trim())
-                .putInt("proxy_port", port)
-                .putString("custom_url_tpl", customUrlEdit.getText().toString().trim())
-                .putString("default_player", pk)
-                .apply();
-    }
+        LinearLayout sumCard = cardBox();
+        sumCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        TextView st = text(currentShareTitle.isEmpty() ? "解析结果" : currentShareTitle, 15, INK, true);
+        st.setMaxLines(2);
+        st.setEllipsize(TextUtils.TruncateAt.END);
+        sumCard.addView(st);
+        int videosN = 0;
+        for (PFile f : currentFiles) if (f.isVideo()) videosN++;
+        TextView sub = text("共 " + currentFiles.size() + " 个文件（视频 " + videosN + " 个）· 优先展示体积最大的文件", 12, MUTED, false);
+        sub.setPadding(0, dp(4), 0, 0);
+        sumCard.addView(sub);
+        resultsBox.addView(sumCard);
 
-    private void refreshStatusViews() {
-        if (privStatusTv == null) return;
-        new Thread(() -> {
-            String txt = ShellBridge.shizukuStatusText(getApplicationContext());
-            mainHandler.post(() -> {
-                privStatusTv.setText(txt);
-                if (monitorBtn != null) {
-                    monitorBtn.setText(MonitorService.isRunning() ? "停止剪贴板自动接管（当前：运行中）" : "开启剪贴板自动接管（当前：已停止）");
+        int limit = Math.min(count, currentFiles.size());
+        for (int i = 0; i < limit; i++) {
+            PFile f = currentFiles.get(i);
+            resultsBox.addView(buildFileCard(f));
+            UiEvents.FileMatch cached = Engine.get().cachedMatches.get(f.id);
+            if (cached != null) updateFileCard(cached);
+        }
+        if (limit < currentFiles.size()) {
+            LinearLayout wrap = new LinearLayout(this);
+            wrap.setGravity(Gravity.CENTER);
+            wrap.setPadding(0, dp(4), 0, dp(8));
+            TextView moreBtn = pill("展开更多文件（还有 " + (currentFiles.size() - limit) + " 个）", PRIMARY_SOFT, PRIMARY, v -> {
+                int next = Math.min(visibleCount + 12, currentFiles.size());
+                visibleCount = next;
+                renderFileCardsUpTo(next);
+                // Trigger match for newly revealed videos that don't have cache yet
+                int matched = 0;
+                for (int i = 0; i < next && matched < 6; i++) {
+                    PFile f = currentFiles.get(i);
+                    if (!Engine.get().cachedMatches.containsKey(f.id)) {
+                        matched++;
+                        matchOneAsync(f);
+                    }
                 }
             });
-        }, "status-refresh").start();
-    }
-
-    private void runPrivilegeSelfTest() {
-        saveSettingsFromViews();
-        UiEvents.get().log("开始特权自检…");
-        new Thread(() -> {
-            ShellBridge.connectShizuku(this);
-            boolean sp = false;
-            try { sp = ShizukuSelfCheck.hasPerm(); } catch (Throwable ignored) {}
-            if (sp) {
-                ShellBridge.CmdResult r = ShellBridge.execShizuku(new String[]{"id"}, 8000);
-                UiEvents.get().log("Shizuku id exit=" + r.code + " -> " + r.out.trim() + " " + r.err.trim());
-            } else {
-                UiEvents.get().log("Shizuku 未授权，跳过 shell id 自检。");
-            }
-            ShellBridge.CmdResult dz = ShellBridge.execDhizuku(this, new String[]{"id"}, 8000);
-            UiEvents.get().log("Dhizuku id exit=" + dz.code + " -> " + dz.out.trim() + " " + dz.err.trim());
-            mainHandler.post(this::refreshStatusViews);
-        }, "selftest").start();
-    }
-
-    private static final class ShizukuSelfCheck {
-        static boolean hasPerm() {
-            return rikka.shizuku.Shizuku.pingBinder()
-                    && rikka.shizuku.Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+            wrap.addView(moreBtn);
+            resultsBox.addView(wrap);
         }
+    }
+
+    private LinearLayout buildFileCard(PFile f) {
+        LinearLayout card = cardBox();
+        card.setBackground(outlined(CARD, Color.parseColor("#E5E7EB"), 18));
+        card.setElevation(dp(1));
+
+        TextView name = text(f.name, 14, INK, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(name);
+
+        TextView size = text(PFile.formatSize(f.size) + " (" + String.format(Locale.US, "%,d", f.size) + " B)", 12, MUTED, false);
+        size.setPadding(0, dp(4), 0, dp(8));
+        card.addView(size);
+
+        LinearLayout state = new LinearLayout(this);
+        state.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout loading = new LinearLayout(this);
+        loading.setOrientation(LinearLayout.HORIZONTAL);
+        loading.setGravity(Gravity.CENTER_VERTICAL);
+        ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminateTintList(ColorStateList.valueOf(PRIMARY));
+        loading.addView(pb, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        TextView wait = text("  等待匹配磁力…", 12, MUTED, false);
+        loading.addView(wait);
+        state.addView(loading);
+
+        LinearLayout btnLine = hRow();
+        btnLine.addView(flexPill("立即找磁力", PRIMARY, Color.WHITE, 1f, v -> matchOneAsync(f)));
+        state.addView(btnLine);
+
+        card.addView(state);
+        fileStateBoxes.put(f.id, state);
+        return card;
+    }
+
+    private void matchOneAsync(PFile f) {
+        LinearLayout box = fileStateBoxes.get(f.id);
+        if (box != null) {
+            box.removeAllViews();
+            TextView t = text("正在匹配 " + f.name + " …", 12, MUTED, false);
+            box.addView(t);
+        }
+        new Thread(() -> Engine.get().matchSingle(this, f, null), "match-ui").start();
+    }
+
+    private void updateFileCard(UiEvents.FileMatch fm) {
+        LinearLayout box = fileStateBoxes.get(fm.file.id);
+        if (box == null) return;
+        box.removeAllViews();
+
+        if (fm.candidates.isEmpty()) {
+            LinearLayout r = hRow();
+            r.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView no = text("未找到同大小磁力 ", 12, Color.parseColor("#92400E"), false);
+            r.addView(no);
+            TextView go = pill("去磁力猫搜片名", Color.parseColor("#FEF3C7"), Color.parseColor("#92400E"), v -> {
+                List<String> qs = MagnetMatcher.buildQueries(fm.file.name);
+                String kw = qs.isEmpty() ? fm.file.name : qs.get(0);
+                Launchers.openCatWithKeyword(this, kw);
+            });
+            go.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            r.addView(go);
+            box.addView(r);
+            return;
+        }
+
+        boolean hasExact = false;
+        for (Candidate c : fm.candidates) if (c.exactSize || "direct".equals(c.source)) hasExact = true;
+        for (int i = 0; i < fm.candidates.size(); i++) {
+            Candidate c = fm.candidates.get(i);
+            box.addView(buildCandidateBlock(c, hasExact && !c.exactSize && i >= 1));
+        }
+    }
+
+    private View buildCandidateBlock(Candidate c, boolean hideSecondaryStyle) {
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setPadding(0, dp(6), 0, dp(8));
+
+        LinearLayout bRow = new LinearLayout(this);
+        bRow.setOrientation(LinearLayout.HORIZONTAL);
+        bRow.setGravity(Gravity.CENTER_VERTICAL);
+        if ("direct".equals(c.source)) {
+            bRow.addView(badge("磁力链接", Color.parseColor("#DBEAFE"), Color.parseColor("#1D4ED8")));
+        } else if (c.exactSize) {
+            bRow.addView(badge("精确匹配", Color.parseColor("#DCFCE7"), Color.parseColor("#15803D")));
+        } else {
+            bRow.addView(badge("大小不同 · 相近", Color.parseColor("#FEF3C7"), Color.parseColor("#B45309")));
+        }
+        String meta = (c.sizeBytes > 0 && c.sizeBytes != c.sizeBytes ? "" : "");
+        TextView metaTv = text(c.sizeBytes > 0 ? PFile.formatSize(c.sizeBytes) + (c.seeders > 0 ? " · 做种 " + c.seeders : "") : "来自链接", 11, MUTED, false);
+        metaTv.setSingleLine(true);
+        metaTv.setEllipsize(TextUtils.TruncateAt.END);
+        bRow.addView(metaTv);
+        v.addView(bRow);
+
+        TextView mt = text(c.magnet, 11, Color.parseColor("#6B7280"), false);
+        mt.setTypeface(Typeface.MONOSPACE);
+        mt.setSingleLine(true);
+        mt.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        mt.setBackground(round(Color.parseColor("#F8FAFC"), 8));
+        mt.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(0, dp(4), 0, dp(8));
+        v.addView(mt, mlp);
+        mt.setOnClickListener(x -> {
+            copyText(c.magnet);
+            Toast.makeText(this, "磁力已复制", Toast.LENGTH_SHORT).show();
+        });
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        v.addView(actions, ap);
+
+        TextView bMankson = pill("磁力猫播", PRIMARY, Color.WHITE, x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.MANKSON));
+        TextView bFeiniao = pill("飞鸟", PRIMARY_SOFT, PRIMARY, x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.FEINIAO));
+        TextView bCopy = pill("复制磁力", Color.parseColor("#F3F4F6"), INK, x -> {
+            copyText(c.magnet);
+            Toast.makeText(this, "磁力已复制到剪贴板", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams w1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
+        w1.setMargins(0, 0, dp(8), 0);
+        bMankson.setLayoutParams(w1);
+        LinearLayout.LayoutParams w2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        w2.setMargins(0, 0, dp(8), 0);
+        bFeiniao.setLayoutParams(w2);
+        LinearLayout.LayoutParams w3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bCopy.setLayoutParams(w3);
+        bMankson.setPadding(dp(6), dp(9), dp(6), dp(9));
+        bFeiniao.setPadding(dp(6), dp(9), dp(6), dp(9));
+        bCopy.setPadding(dp(6), dp(9), dp(6), dp(9));
+        actions.addView(bMankson);
+        actions.addView(bFeiniao);
+        actions.addView(bCopy);
+        return v;
     }
 
     private void toggleMonitor() {
-        saveSettingsFromViews();
         if (MonitorService.isRunning()) {
             Intent it = new Intent(this, MonitorService.class).setAction(MonitorService.ACTION_STOP);
             startService(it);
+            UiEvents.get().log("用户点击关闭剪贴板监听");
         } else {
             ShellBridge.connectShizuku(this);
             Intent it = new Intent(this, MonitorService.class);
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(it); else startService(it);
         }
-        mainHandler.postDelayed(this::refreshStatusViews, 500);
+        mainHandler.postDelayed(this::updateMonitorPill, 400);
     }
 
-    private void launchFromClipboardTo(String pkg) {
-        String text = readClipboardText();
-        List<String> mags = PikPakParser.extractDirectMagnets(text);
-        if (!mags.isEmpty()) {
-            Launchers.launchMagnetForeground(this, mags.get(0), pkg);
-        } else {
-            Toast.makeText(this, "剪贴板没有直接磁力链接，请先点「解析并自动匹配」", Toast.LENGTH_SHORT).show();
-            inputEdit.setText(text);
-        }
+    private void updateMonitorPill() {
+        if (monitorPill == null) return;
+        boolean on = MonitorService.isRunning();
+        monitorPill.setText(on ? "● 监听中" : "○ 开启监听");
+        monitorPill.setTextColor(on ? Color.parseColor("#15803D") : MUTED);
+        monitorPill.setBackground(round(on ? Color.parseColor("#DCFCE7") : Color.parseColor("#E5E7EB"), 100));
     }
 
-    private void pasteFromClipboard() {
-        String t = readClipboardText();
-        inputEdit.setText(t);
-        inputEdit.setSelection(inputEdit.length());
-        Toast.makeText(this, "已粘贴剪贴板内容到输入框", Toast.LENGTH_SHORT).show();
+    private void showOverflowMenu(View anchor) {
+        PopupMenu pm = new PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, "查看运行日志");
+        pm.getMenu().add(0, 2, 1, "特权状态自检");
+        pm.getMenu().add(0, 3, 2, "授权引导 (Shevery / Dhizuku)");
+        pm.getMenu().add(0, 4, 3, "切换默认播放器");
+        pm.getMenu().add(0, 5, 4, "使用说明");
+        pm.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1: showLogsDialog(); break;
+                case 2: runSelftest(); Toast.makeText(this, "自检结果已写入日志", Toast.LENGTH_SHORT).show(); break;
+                case 3: showAuthDialog(); break;
+                case 4: showPlayerDialog(); break;
+                case 5: showAboutDialog(); break;
+            }
+            return true;
+        });
+        pm.show();
     }
 
-    private String readClipboardText() {
+    private void showLogsDialog() {
+        String log = UiEvents.get().recentLogsText();
+        if (log.trim().isEmpty()) log = "暂无日志。";
+        TextView tv = text(log, 11, INK, false);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(dp(16), dp(12), dp(16), dp(12));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle("运行日志")
+                .setView(sv)
+                .setPositiveButton("复制日志", (d, w) -> { copyText(UiEvents.get().recentLogsText()); Toast.makeText(this, "日志已复制", Toast.LENGTH_SHORT).show(); })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void runSelftest() {
+        UiEvents.get().log("开始特权自检…");
+        new Thread(() -> {
+            ShellBridge.connectShizuku(this);
+            ShellBridge.CmdResult sh = ShellBridge.execShizuku(new String[]{"id"}, 8000);
+            UiEvents.get().log("Shizuku id exit=" + sh.code + " -> " + sh.out.trim() + " " + sh.err.trim());
+            ShellBridge.CmdResult dz = ShellBridge.execDhizuku(this, new String[]{"id"}, 8000);
+            UiEvents.get().log("Dhizuku id exit=" + dz.code + " -> " + dz.out.trim() + " " + dz.err.trim());
+        }, "priv-selftest").start();
+    }
+
+    private void showAuthDialog() {
+        String status = ShellBridge.shizukuStatusText(this);
+        new AlertDialog.Builder(this)
+                .setTitle("特权授权")
+                .setMessage(status + "\n\n本应用已适配你手机上的 Shevery/Shizuku 与 Dhizuku。")
+                .setPositiveButton("授权 Shizuku", (d, w) -> {
+                    ShellBridge.connectShizuku(this);
+                    ShellBridge.requestShizukuPermission(this);
+                })
+                .setNeutralButton("授权 Dhizuku", (d, w) -> ShellBridge.requestDhizukuPermission(this))
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showPlayerDialog() {
+        String cur = Prefs.sp(this).getString("default_player", "mankson");
+        String msg = "当前自动拉起默认播放器：" + ("mankson".equals(cur) ? "磁力猫播放器" : "feiniao".equals(cur) ? "飞鸟下载器" : cur) +
+                "\n\n注：飞鸟未登录时会停在它自己的登录页；磁力猫已实测免登录直接解析磁力。";
+        new AlertDialog.Builder(this)
+                .setTitle("自动拉起用哪个播放器？")
+                .setItems(new String[]{"磁力猫播放器（免登录直用）", "飞鸟下载器"}, (d, which) -> {
+                    String k = which == 0 ? "mankson" : "feiniao";
+                    Prefs.sp(this).edit().putString("default_player", k).apply();
+                    Toast.makeText(this, which == 0 ? "已选磁力猫播放器" : "已选飞鸟下载器", Toast.LENGTH_SHORT).show();
+                })
+                .setMessage(msg)
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showAboutDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("使用说明")
+                .setMessage("1. 粘贴链接点「转换」：自动解析 PikPak 公开分享，按精确字节大小匹配公开磁力。\n\n" +
+                        "2. 复制链接直接转换：开启右上角「监听中」后，在任何 App 复制 PikPak 链接，后台自动转换并把磁力写回剪贴板，通知栏也有直达播放按钮（静默无声音）。\n\n" +
+                        "3. 说明：PikPak 文件不含 BT 哈希，无法数学上直接变成磁力。绿色「精确匹配」表示找到了字节大小完全一致的磁力；「大小不同·相近」是文件名相近的备选，请自行核对。")
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    private String readClip() {
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
                 CharSequence cs = cm.getPrimaryClip().getItemAt(0).getText();
-                return cs == null ? "" : cs.toString();
+                if (cs != null) return cs.toString();
             }
         } catch (Exception ignored) {}
         return "";
     }
 
-    private void runInput(boolean autoMatch) {
-        saveSettingsFromViews();
-        String text = inputEdit.getText().toString().trim();
-        if (text.isEmpty()) {
-            Toast.makeText(this, "请先粘贴链接或文本", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        Engine.get().runAsync(this, text, "手动输入", autoMatch, 5, null);
-    }
-
-    private void matchTopCurrent(int max, boolean unused) {
-        saveSettingsFromViews();
-        List<PFile> targets = new ArrayList<>();
-        for (PFile f : knownFiles.values()) {
-            if (!showAllCb.isChecked() && !f.isVideo()) continue;
-            targets.add(f);
-        }
-        if (targets.isEmpty()) {
-            Toast.makeText(this, "当前没有可匹配的文件列表，请先解析链接", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        targets.sort((a, b) -> Long.compare(b.size, a.size));
-        int limit = Math.min(max, targets.size());
-        for (int i = 0; i < limit; i++) {
-            PFile f = targets.get(i);
-            new Thread(() -> Engine.get().matchSingle(this, f, queryForFile(f)), "match-batch").start();
-        }
-    }
-
-    private String queryForFile(PFile f) {
-        EditText qe = fileQueryInputs.get(f.id);
-        return qe == null ? null : qe.getText().toString().trim();
-    }
-
-    private void renderShareResult(PikPakParser.ShareResult sr, String origin) {
-        shareSummaryTv.setText("分享标题: " + (sr.title.isEmpty() ? "(未命名)" : sr.title) + "\n来源: " + origin
-                + " | 状态: " + sr.shareStatus + " | 目录扫描: " + sr.foldersScanned + " 个 | 文件: " + sr.files.size() + " 个"
-                + (sr.truncated ? "\n注意: 部分目录超出网页预加载条数，已显示前段文件" : ""));
-        filesContainer.removeAllViews();
-        fileCardContainers.clear();
-        fileQueryInputs.clear();
-        knownFiles.clear();
-        candidatesDirectContainer.removeAllViews();
-
-        List<PFile> sorted = new ArrayList<>(sr.files);
-        sorted.sort((a, b) -> {
-            if (a.isVideo() != b.isVideo()) return a.isVideo() ? -1 : 1;
-            return Long.compare(b.size, a.size);
-        });
-        int shown = 0;
-        for (PFile f : sorted) {
-            if (!showAllCb.isChecked() && !f.isVideo() && sorted.size() > 20) continue;
-            if (shown++ >= 150) break;
-            addFileCard(f);
-        }
-        if (sr.files.isEmpty()) {
-            TextView empty = tv("未抓到公开文件列表（可能需要提取码、分享已失效或文件夹权限受限）。请查看日志里的 share_status。", 13, Color.parseColor("#C62828"), false);
-            filesContainer.addView(empty);
-        }
-    }
-
-    private void addFileCard(PFile f) {
-        knownFiles.put(f.id, f);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(cardBg(Color.parseColor("#FAFCFF"), 8));
-        box.setPadding(dp(10), dp(8), dp(10), dp(10));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.setMargins(0, dp(6), 0, dp(6));
-        box.setLayoutParams(blp);
-
-        TextView title = tv(f.name + "\n" + PFile.formatSize(f.size) + " (" + f.size + " B)" + (f.hash.isEmpty() ? "" : " | SHA1: " + f.hash.substring(0, Math.min(12, f.hash.length())) + "…"), 13, Color.parseColor("#102027"), true);
-        box.addView(title);
-
-        LinearLayout qRow = new LinearLayout(this);
-        qRow.setOrientation(LinearLayout.HORIZONTAL);
-        EditText qe = edit("自定义搜索关键词（留空自动提取）", "", false);
-        qe.setTextSize(12);
-        qRow.addView(qe, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button mBtn = btn("搜此词");
-        qRow.addView(mBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        mBtn.setOnClickListener(v -> {
-            saveSettingsFromViews();
-            new Thread(() -> Engine.get().matchSingle(this, f, qe.getText().toString().trim()), "match-one").start();
-        });
-        box.addView(qRow);
-        fileQueryInputs.put(f.id, qe);
-
-        box.addView(row(
-                withOnClick(btn("匹配磁力"), v -> {
-                    saveSettingsFromViews();
-                    new Thread(() -> Engine.get().matchSingle(this, f, qe.getText().toString().trim()), "match-one").start();
-                }),
-                withOnClick(btn("去磁力猫App搜"), v -> Launchers.openCatWithKeyword(this, buildManualKeyword(f))),
-                withOnClick(btn("复制文件名"), v -> {
-                    Launchers.copyText(this, f.name);
-                    Toast.makeText(this, "文件名已复制", Toast.LENGTH_SHORT).show();
-                })
-        ));
-
-        LinearLayout candBox = new LinearLayout(this);
-        candBox.setOrientation(LinearLayout.VERTICAL);
-        box.addView(candBox);
-        fileCardContainers.put(f.id, candBox);
-        filesContainer.addView(box);
-    }
-
-    private String buildManualKeyword(PFile f) {
-        List<String> q = MagnetMatcher.buildQueries(f.name);
-        return q.isEmpty() ? f.name : q.get(0);
-    }
-
-    private void renderMatchIntoCard(UiEvents.FileMatch fm) {
-        LinearLayout box = fileCardContainers.get(fm.file.id);
-        if (box == null) return;
-        box.removeAllViews();
-        if (fm.candidates.isEmpty()) {
-            TextView none = tv("未找到精确字节匹配的磁力。\n· 原因：该文件可能是上传者本地直传、未进入公开磁力索引，或公开索引里关键词不同。\n· 可修改上方「自定义搜索关键词」重搜，或点「去磁力猫App搜」手动确认。", 12, Color.parseColor("#6D4C41"), false);
-            box.addView(none);
-            return;
-        }
-        for (Candidate c : fm.candidates) {
-            box.addView(candidateView(c));
-        }
-    }
-
-    private View candidateView(Candidate c) {
-        LinearLayout v = new LinearLayout(this);
-        v.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable gd = cardBg(c.exactSize ? Color.parseColor("#F1F8E9") : Color.parseColor("#FFF8E1"), 6);
-        v.setBackground(gd);
-        v.setPadding(dp(8), dp(6), dp(8), dp(8));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(6), 0, 0);
-        v.setLayoutParams(lp);
-
-        TextView h = tv("【" + c.matchLabel + "】", 13, c.exactSize ? Color.parseColor("#1B5E20") : Color.parseColor("#E65100"), true);
-        v.addView(h);
-        TextView info = tv(c.title + "\n来源: " + c.source + " | 匹配大小: " + (c.sizeBytes > 0 ? PFile.formatSize(c.sizeBytes) : "未知")
-                + " | 相似度: " + c.nameScore + (c.seeders > 0 ? " | 做种: " + c.seeders : ""), 12, Color.parseColor("#37474F"), false);
-        info.setTextIsSelectable(true);
-        v.addView(info);
-        if (c.innerPath != null && !c.innerPath.equals(c.title) && !c.innerPath.isEmpty()) {
-            TextView inner = tv("包内文件: " + c.innerPath, 11, Color.parseColor("#546E7A"), false);
-            v.addView(inner);
-        }
-        TextView mt = tv(c.magnet, 11, Color.parseColor("#455A64"), false);
-        mt.setTextIsSelectable(true);
-        mt.setMaxLines(3);
-        mt.setEllipsize(TextUtils.TruncateAt.END);
-        v.addView(mt);
-
-        v.addView(row(
-                withOnClick(btn("复制磁力"), x -> {
-                    Launchers.copyText(this, c.magnet);
-                    Toast.makeText(this, "已复制磁力链接", Toast.LENGTH_SHORT).show();
-                }),
-                withOnClick(btn("飞鸟下载", x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.FEINIAO))),
-                withOnClick(btn("磁力猫播", x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.MANKSON)))
-        ));
-        v.addView(row(
-                withOnClick(btn("海阔视界", x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.HIKER))),
-                withOnClick(btn("系统选择", x -> Launchers.launchMagnetForeground(this, c.magnet, ""))),
-                withOnClick(btn("复制磁力dn", x -> {
-                    Launchers.copyText(this, c.title);
-                    Toast.makeText(this, "已复制标题", Toast.LENGTH_SHORT).show();
-                }))
-        ));
-        return v;
+    private void copyText(String t) {
+        Launchers.copyText(this, t);
     }
 
     @Override
     public void onLog(String line) {
-        if (logTv == null) return;
-        logTv.append(line + "\n");
+        if (line != null && (line.startsWith("解析完成") || line.startsWith("匹配结果") || line.contains("未找到") || line.contains("写回"))) {
+            // Keep status line lightweight & relevant
+        }
     }
 
     @Override
     public void onShareParsed(String originLabel, PikPakParser.ShareResult result) {
-        renderShareResult(result, originLabel);
+        showShareResult(originLabel, result);
     }
 
     @Override
     public void onFileMatch(UiEvents.FileMatch match) {
-        renderMatchIntoCard(match);
+        updateFileCard(match);
     }
 
     @Override
     public void onDirectMagnets(List<Candidate> candidates) {
-        candidatesDirectContainer.removeAllViews();
-        if (candidates == null || candidates.isEmpty()) return;
-        candidatesDirectContainer.addView(tv("从文本直接提取的磁力链接：", 14, Color.parseColor("#0D47A1"), true));
-        for (Candidate c : candidates) {
-            candidatesDirectContainer.addView(candidateView(c));
+        statusLine.setVisibility(View.VISIBLE);
+        statusLine.setText("已从链接中直接提取到磁力，点击下方按钮直接播：");
+        resultsBox.removeAllViews();
+        fileStateBoxes.clear();
+        currentFiles.clear();
+        LinearLayout box = cardBox();
+        if (candidates != null) {
+            for (Candidate c : candidates) box.addView(buildCandidateBlock(c, false));
         }
+        resultsBox.addView(box);
     }
 }

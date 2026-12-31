@@ -17,13 +17,13 @@ public final class Prefs {
     public static MagnetMatcher.Options magnetOptions(Context c) {
         SharedPreferences s = sp(c);
         MagnetMatcher.Options o = new MagnetMatcher.Options();
-        o.useApibay = s.getBoolean("use_apibay", true);
-        o.useDmhy = s.getBoolean("use_dmhy", false);
-        o.includeNonExact = s.getBoolean("include_non_exact", false);
-        o.proxyHost = s.getString("proxy_host", "");
-        o.proxyPort = s.getInt("proxy_port", 0);
-        o.proxySocks = s.getBoolean("proxy_socks", false);
-        o.customSearchUrlTemplate = s.getString("custom_url_tpl", "");
+        o.useApibay = true;
+        o.useDmhy = s.getBoolean("opt_use_dmhy", false);
+        o.includeNonExact = true;
+        o.proxyHost = "";
+        o.proxyPort = 0;
+        o.proxySocks = false;
+        o.customSearchUrlTemplate = s.getString("opt_custom_tpl", "");
         return o;
     }
 

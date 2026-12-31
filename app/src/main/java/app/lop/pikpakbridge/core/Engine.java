@@ -61,7 +61,7 @@ public final class Engine {
                 long t0 = System.currentTimeMillis();
                 PikPakParser.ShareResult sr;
                 try {
-                    sr = PikPakParser.parseShare(ref, Prefs.pikpakProxy(ctx), 60, 5);
+                    sr = PikPakParser.parseShare(ref, Prefs.pikpakProxy(ctx), 24, 3);
                 } catch (Exception e) {
                     UiEvents.get().log("解析 PikPak 分享失败: " + e.getMessage());
                     continue;
