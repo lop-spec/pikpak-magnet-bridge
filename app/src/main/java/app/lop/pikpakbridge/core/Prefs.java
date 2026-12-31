@@ -35,7 +35,11 @@ public final class Prefs {
     }
 
     public static String defaultPlayerPkg(Context c) {
-        String k = sp(c).getString("default_player", "mankson");
+        SharedPreferences s = sp(c);
+        if (!s.getBoolean("migrated_feiniao_v1", false)) {
+            s.edit().putString("default_player", "feiniao").putBoolean("migrated_feiniao_v1", true).apply();
+        }
+        String k = s.getString("default_player", "feiniao");
         return Launchers.playerPkg(k);
     }
 }

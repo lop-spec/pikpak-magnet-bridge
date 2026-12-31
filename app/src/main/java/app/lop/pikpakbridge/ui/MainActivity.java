@@ -186,7 +186,7 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView title = text("磁力桥", 26, INK, true);
         titleCol.addView(title);
-        TextView sub = text("复制链接，秒找磁力，一键去播", 13, MUTED, false);
+        TextView sub = text("复制链接，秒找磁力/直链，一键飞鸟播", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, 0);
         titleCol.addView(sub);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -202,14 +202,14 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         header.addView(more);
         root.addView(header);
 
-        TextView hint = text("支持 PikPak 分享链接、磁力链接，也可从浏览器/网盘直接「分享」到这里。无 BT 哈希的文件按精确字节大小匹配真实磁力。", 12, MUTED, false);
+        TextView hint = text("支持 PikPak 分享链接、磁力链接、HTTP 直链。分享链接按精确字节大小匹配磁力；HTTP 直链一键写剪贴板并拉起飞鸟自动识别。", 12, MUTED, false);
         hint.setPadding(dp(2), dp(8), dp(2), dp(14));
         root.addView(hint);
 
         // Input card
         LinearLayout inputCard = cardBox();
         inputEdit = new android.widget.EditText(this);
-        inputEdit.setHint("粘贴 PikPak 链接或磁力链接…");
+        inputEdit.setHint("粘贴 PikPak 链接、磁力或 HTTP 直链…");
         inputEdit.setHintTextColor(Color.parseColor("#9CA3AF"));
         inputEdit.setTextColor(INK);
         inputEdit.setTextSize(14);
@@ -563,15 +563,17 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         LinearLayout bRow = new LinearLayout(this);
         bRow.setOrientation(LinearLayout.HORIZONTAL);
         bRow.setGravity(Gravity.CENTER_VERTICAL);
-        if ("direct".equals(c.source)) {
+        boolean isHttp = "http".equals(c.source) || c.magnet.startsWith("http");
+        if (isHttp) {
+            bRow.addView(badge("HTTP 直链", Color.parseColor("#DBEAFE"), Color.parseColor("#1D4ED8")));
+        } else if ("direct".equals(c.source)) {
             bRow.addView(badge("磁力链接", Color.parseColor("#DBEAFE"), Color.parseColor("#1D4ED8")));
         } else if (c.exactSize) {
             bRow.addView(badge("精确匹配", Color.parseColor("#DCFCE7"), Color.parseColor("#15803D")));
         } else {
             bRow.addView(badge("大小不同 · 相近", Color.parseColor("#FEF3C7"), Color.parseColor("#B45309")));
         }
-        String meta = (c.sizeBytes > 0 && c.sizeBytes != c.sizeBytes ? "" : "");
-        TextView metaTv = text(c.sizeBytes > 0 ? PFile.formatSize(c.sizeBytes) + (c.seeders > 0 ? " · 做种 " + c.seeders : "") : "来自链接", 11, MUTED, false);
+        TextView metaTv = text(isHttp ? "HTTP 直链 · 复制给飞鸟自动识别" : (c.sizeBytes > 0 ? PFile.formatSize(c.sizeBytes) + (c.seeders > 0 ? " · 做种 " + c.seeders : "") : "来自链接"), 11, MUTED, false);
         metaTv.setSingleLine(true);
         metaTv.setEllipsize(TextUtils.TruncateAt.END);
         bRow.addView(metaTv);
@@ -588,7 +590,7 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         v.addView(mt, mlp);
         mt.setOnClickListener(x -> {
             copyText(c.magnet);
-            Toast.makeText(this, "磁力已复制", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, isHttp ? "链接已复制" : "磁力已复制", Toast.LENGTH_SHORT).show();
         });
 
         LinearLayout actions = new LinearLayout(this);
@@ -596,27 +598,39 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         v.addView(actions, ap);
 
-        TextView bMankson = pill("磁力猫播", PRIMARY, Color.WHITE, x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.MANKSON));
-        TextView bFeiniao = pill("飞鸟", PRIMARY_SOFT, PRIMARY, x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.FEINIAO));
-        TextView bCopy = pill("复制磁力", Color.parseColor("#F3F4F6"), INK, x -> {
-            copyText(c.magnet);
-            Toast.makeText(this, "磁力已复制到剪贴板", Toast.LENGTH_SHORT).show();
-        });
-        LinearLayout.LayoutParams w1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
-        w1.setMargins(0, 0, dp(8), 0);
-        bMankson.setLayoutParams(w1);
-        LinearLayout.LayoutParams w2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        w2.setMargins(0, 0, dp(8), 0);
-        bFeiniao.setLayoutParams(w2);
-        LinearLayout.LayoutParams w3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        bCopy.setLayoutParams(w3);
-        bMankson.setPadding(dp(6), dp(9), dp(6), dp(9));
+        TextView bFeiniao = pill("飞鸟播", PRIMARY, Color.WHITE, x -> openInFeiniao(c));
+        LinearLayout.LayoutParams wf = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
+        wf.setMargins(0, 0, dp(8), 0);
+        bFeiniao.setLayoutParams(wf);
         bFeiniao.setPadding(dp(6), dp(9), dp(6), dp(9));
-        bCopy.setPadding(dp(6), dp(9), dp(6), dp(9));
-        actions.addView(bMankson);
         actions.addView(bFeiniao);
+        if (!isHttp) {
+            TextView bMankson = pill("磁力猫", PRIMARY_SOFT, PRIMARY, x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.MANKSON));
+            LinearLayout.LayoutParams wm = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            wm.setMargins(0, 0, dp(8), 0);
+            bMankson.setLayoutParams(wm);
+            bMankson.setPadding(dp(6), dp(9), dp(6), dp(9));
+            actions.addView(bMankson);
+        }
+        TextView bCopy = pill(isHttp ? "复制链接" : "复制", Color.parseColor("#F3F4F6"), INK, x -> {
+            copyText(c.magnet);
+            Toast.makeText(this, isHttp ? "链接已复制到剪贴板" : "磁力已复制到剪贴板", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams wc = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bCopy.setLayoutParams(wc);
+        bCopy.setPadding(dp(6), dp(9), dp(6), dp(9));
         actions.addView(bCopy);
         return v;
+    }
+
+    private void openInFeiniao(Candidate c) {
+        if ("http".equals(c.source) || c.magnet.startsWith("http")) {
+            copyText(c.magnet);
+            new Thread(() -> Launchers.launchFeiniaoApp(this), "open-feiniao").start();
+            Toast.makeText(this, "直链已复制并拉起飞鸟（自动识别剪贴板）", Toast.LENGTH_SHORT).show();
+        } else {
+            Launchers.launchMagnetForeground(this, c.magnet, Launchers.FEINIAO);
+        }
     }
 
     private void toggleMonitor() {
@@ -703,15 +717,15 @@ public class MainActivity extends Activity implements UiEvents.Listener {
     }
 
     private void showPlayerDialog() {
-        String cur = Prefs.sp(this).getString("default_player", "mankson");
-        String msg = "当前自动拉起默认播放器：" + ("mankson".equals(cur) ? "磁力猫播放器" : "feiniao".equals(cur) ? "飞鸟下载器" : cur) +
-                "\n\n注：飞鸟未登录时会停在它自己的登录页；磁力猫已实测免登录直接解析磁力。";
+        String cur = Prefs.sp(this).getString("default_player", "feiniao");
+        String msg = "当前自动拉起默认播放器：" + ("mankson".equals(cur) ? "磁力猫播放器" : "飞鸟下载器") +
+                "\n\n注：飞鸟需本人登录一次飞鸟账号才能在线解析磁力；HTTP 直链不经过磁力解析，直接由飞鸟识别剪贴板。";
         new AlertDialog.Builder(this)
                 .setTitle("自动拉起用哪个播放器？")
-                .setItems(new String[]{"磁力猫播放器（免登录直用）", "飞鸟下载器"}, (d, which) -> {
-                    String k = which == 0 ? "mankson" : "feiniao";
+                .setItems(new String[]{"飞鸟下载器", "磁力猫播放器"}, (d, which) -> {
+                    String k = which == 0 ? "feiniao" : "mankson";
                     Prefs.sp(this).edit().putString("default_player", k).apply();
-                    Toast.makeText(this, which == 0 ? "已选磁力猫播放器" : "已选飞鸟下载器", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, which == 0 ? "已选飞鸟下载器" : "已选磁力猫播放器", Toast.LENGTH_SHORT).show();
                 })
                 .setMessage(msg)
                 .setNegativeButton("取消", null)
@@ -721,9 +735,9 @@ public class MainActivity extends Activity implements UiEvents.Listener {
     private void showAboutDialog() {
         new AlertDialog.Builder(this)
                 .setTitle("使用说明")
-                .setMessage("1. 粘贴链接点「转换」：自动解析 PikPak 公开分享，按精确字节大小匹配公开磁力。\n\n" +
-                        "2. 复制链接直接转换：开启右上角「监听中」后，在任何 App 复制 PikPak 链接，后台自动转换并把磁力写回剪贴板，通知栏也有直达播放按钮（静默无声音）。\n\n" +
-                        "3. 说明：PikPak 文件不含 BT 哈希，无法数学上直接变成磁力。绿色「精确匹配」表示找到了字节大小完全一致的磁力；「大小不同·相近」是文件名相近的备选，请自行核对。")
+                .setMessage("1. 支持三种链接：PikPak 分享链接（自动按精确字节匹配磁力）、magnet 磁力、HTTP 直链（复制给飞鸟自动识别）。\n\n" +
+                        "2. 默认目标为飞鸟下载器：开启右上角「监听中」后复制链接，后台自动转换、写回剪贴板并直接拉起飞鸟播放（飞鸟需本人已登录账号）。\n\n" +
+                        "3. 绿色「精确匹配」表示字节大小完全一致；「大小不同·相近」来自高做种候选（如 YTS），适合直接在线看同名影片，请核对清晰度与版本。")
                 .setPositiveButton("知道了", null)
                 .show();
     }
@@ -767,7 +781,7 @@ public class MainActivity extends Activity implements UiEvents.Listener {
     @Override
     public void onDirectMagnets(List<Candidate> candidates) {
         statusLine.setVisibility(View.VISIBLE);
-        statusLine.setText("已从链接中直接提取到磁力，点击下方按钮直接播：");
+        statusLine.setText("已提取链接，点击下方按钮在飞鸟播放：");
         resultsBox.removeAllViews();
         fileStateBoxes.clear();
         currentFiles.clear();

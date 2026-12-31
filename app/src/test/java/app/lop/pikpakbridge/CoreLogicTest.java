@@ -127,6 +127,45 @@ public class CoreLogicTest {
     }
 
     @Test
+    public void testHttpDirectExtractionAndFilters() throws Exception {
+        String text = "分享 https://mypikpak.com/s/VPk1234567890abcdEFGH 磁力 magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=https://tracker.example.com/a " +
+                "视频 https://cdn.example.com/path/movie.mp4?sign=xyz 网页 https://example.com/news/123 直链 https://dl-a10b-01.mypikpak.com/download/?fid=abc";
+        List<String> links = PikPakParser.extractHttpDirectLinks(text);
+        assertEquals(2, links.size());
+        assertEquals("https://cdn.example.com/path/movie.mp4?sign=xyz", links.get(0));
+        assertTrue(links.get(1).startsWith("https://dl-a10b-01.mypikpak.com/"));
+
+        Method qm = MagnetMatcher.class.getDeclaredMethod("isUsefulApibayQuery", String.class);
+        qm.setAccessible(true);
+        assertFalse((Boolean) qm.invoke(null, "复仇者联盟"));
+        assertTrue((Boolean) qm.invoke(null, "Big Buck Bunny"));
+        assertTrue((Boolean) qm.invoke(null, "ABC-123"));
+    }
+
+    @Test
+    public void testYtsJsonExactByteAndYearFilter() throws Exception {
+        String json = "{\"status\":\"ok\",\"data\":{\"movies\":[" +
+                "{\"title\":\"Inception\",\"title_long\":\"Inception (2010)\",\"year\":2010,\"torrents\":[" +
+                "{\"hash\":\"224BF45881252643DFC2E71ABC7B2660A21C68C4\",\"quality\":\"1080p\",\"size_bytes\":1986422374,\"seeds\":100}," +
+                "{\"hash\":\"CE9156EB497762F8B7577B71C0647A4B0C3423E1\",\"quality\":\"720p\",\"size_bytes\":1148903752,\"seeds\":80}]}," +
+                "{\"title\":\"Inception\",\"title_long\":\"Inception (2001)\",\"year\":2001,\"torrents\":[" +
+                "{\"hash\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"quality\":\"720p\",\"size_bytes\":1148903752,\"seeds\":5}]}" +
+                "]}}";
+        Method m = MagnetMatcher.class.getDeclaredMethod("parseYtsJson", String.class, String.class, long.class);
+        m.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<Candidate> list = (List<Candidate>) m.invoke(null, json, "Inception.2010.1080p.BluRay.x264.mp4", 1986422374L);
+        assertEquals(2, list.size());
+        Candidate best = list.get(0);
+        assertTrue(best.exactSize);
+        assertEquals("yts", best.source);
+        assertEquals(1986422374L, best.sizeBytes);
+        assertTrue(best.magnet.startsWith("magnet:?xt=urn:btih:224bf45881252643dfc2e71abc7b2660a21c68c4"));
+        assertTrue(best.magnet.contains("tr="));
+        for (Candidate c : list) assertFalse(c.magnet.contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    }
+
+    @Test
     public void testDmhyXmlExactLengthMatching() throws Exception {
         String xml = "<?xml version=\"1.0\"?><rss><channel><item><title>Lesson 01</title>" +
                 "<enclosure url=\"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\" length=\"123456\" type=\"application/x-bittorrent\"/>" +

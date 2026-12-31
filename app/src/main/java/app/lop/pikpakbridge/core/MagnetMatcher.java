@@ -30,8 +30,11 @@ import java.util.regex.Pattern;
 public final class MagnetMatcher {
     private static final String[] TRACKERS = {
             "udp://tracker.opentrackr.org:1337/announce",
+            "udp://open.tracker.cl:1337/announce",
+            "udp://exodus.desync.com:6969/announce",
             "udp://tracker.openbittorrent.com:6969/announce",
-            "http://tracker.openbittorrent.com:80/announce"
+            "udp://open.stealth.si:80/announce",
+            "udp://tracker.torrent.eu.org:451/announce"
     };
     private static final Set<String> NOISE = new HashSet<>(Arrays.asList(
             "the", "and", "from", "with", "www", "net", "com", "org", "mp4", "mkv", "avi", "mov", "flv", "wmv",
@@ -41,6 +44,7 @@ public final class MagnetMatcher {
     private static final Pattern HTML_MAGNET = Pattern.compile("magnet:\\?xt=urn:btih:[A-Za-z0-9]+(?:&[^\\s\"'<>]*)?", Pattern.CASE_INSENSITIVE);
 
     public static class Options {
+        public boolean useYts = true;
         public boolean useApibay = true;
         public boolean useDmhy = false;
         public boolean includeNonExact = false;
@@ -125,10 +129,32 @@ public final class MagnetMatcher {
         }
         logs.add("尝试搜索词: " + join(" | ", queries.subList(0, Math.min(3, queries.size()))));
 
-        if (options.useApibay) {
-            Proxy directProxy = null; // apibay works direct on mainland Wi-Fi; use configured proxy only if set explicitly by user preference
+        if (options.useYts && isVideoFileName(targetName)) {
+            Proxy ytsProxy = proxyFor(options);
+            int tried = 0;
+            for (int qi = 0; qi < queries.size() && tried < 2; qi++) {
+                String q = queries.get(qi);
+                if (!isUsefulApibayQuery(q)) continue;
+                tried++;
+                try {
+                    List<Candidate> ys = ytsSearch(q, targetName, targetSize, ytsProxy);
+                    long exactN = ys.stream().filter(c -> c.exactSize).count();
+                    logs.add("YTS [" + q + "] 返回候选 " + ys.size() + " 条（精确字节 " + exactN + " 条）");
+                    pool.addAll(ys);
+                    if (exactN > 0) break;
+                } catch (Exception e) {
+                    logs.add("YTS 搜索失败(" + q + "): " + e.getMessage());
+                }
+            }
+        }
+
+        if (options.useApibay && !hasExactMatch(pool, targetName)) {
+            Proxy directProxy = null;
+            boolean anyValidQuery = false;
             for (int qi = 0; qi < Math.min(2, queries.size()); qi++) {
                 String q = queries.get(qi);
+                if (!isUsefulApibayQuery(q)) continue;
+                anyValidQuery = true;
                 List<ApItem> items;
                 try {
                     items = apibaySearch(q, directProxy);
@@ -136,11 +162,16 @@ public final class MagnetMatcher {
                     logs.add("Apibay 搜索失败(" + q + "): " + e.getMessage());
                     continue;
                 }
-                logs.add("Apibay [" + q + "] 返回 " + items.size() + " 个候选种子");
-                List<ApItem> check = selectTorrentsToInspect(items, 12);
+                List<ApItem> relevant = new ArrayList<>();
+                for (ApItem it : items) {
+                    if (similarity(targetName, stripExt(it.name)) >= 15 || (targetSize > 0 && it.size == targetSize)) relevant.add(it);
+                }
+                logs.add("Apibay [" + q + "] 原始 " + items.size() + " 条，相关候选 " + relevant.size() + " 条");
+                List<ApItem> check = selectTorrentsToInspect(relevant, 10);
                 pool.addAll(inspectApibay(check, targetName, targetSize, directProxy, logs));
                 if (hasExactMatch(pool, targetName)) break;
             }
+            if (!anyValidQuery) logs.add("Apibay 已跳过纯中文无英文词查询（避免返回无关热门榜）。");
         }
 
         if (options.useDmhy) {
@@ -201,7 +232,82 @@ public final class MagnetMatcher {
         }
         out = trimmed;
         long exactCount = out.stream().filter(c -> c.exactSize).count();
-        logs.add("匹配结果: 精确字节匹配 " + exactCount + " 个，展示候选共 " + out.size() + " 个（可开启“显示大小不同的同名候选”查看更多）。");
+        logs.add("匹配结果: 精确字节匹配 " + exactCount + " 个，展示候选共 " + out.size() + " 个（按精确度与做种数排序）。");
+        return out;
+    }
+
+    private static boolean isVideoFileName(String name) {
+        if (name == null) return false;
+        int i = name.lastIndexOf('.');
+        String ext = i >= 0 ? name.substring(i + 1).toLowerCase(Locale.US) : "";
+        return Arrays.asList("mp4", "mkv", "avi", "mov", "ts", "m4v", "webm", "flv", "wmv", "mpg", "mpeg", "rmvb", "m2ts").contains(ext);
+    }
+
+    static boolean isUsefulApibayQuery(String q) {
+        if (q == null) return false;
+        int letters = 0, digits = 0;
+        for (int i = 0; i < q.length(); i++) {
+            char c = q.charAt(i);
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) letters++;
+            else if (c >= '0' && c <= '9') digits++;
+        }
+        return letters >= 2 || digits >= 4;
+    }
+
+    private static int extractYear(String name) {
+        if (name == null) return 0;
+        Matcher m = Pattern.compile("(?<!\\d)((?:19|20)\\d{2})(?!\\d)").matcher(name);
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    private static List<Candidate> ytsSearch(String q, String targetName, long targetSize, Proxy proxy) throws Exception {
+        String path = "list_movies.json?limit=15&query_term=" + urlEnc(q);
+        String[] bases = {"https://movies-api.accel.li/api/v2/", "https://yts.lt/api/v2/"};
+        Exception last = null;
+        for (String base : bases) {
+            try {
+                String body = Http.getString(base + path, proxy, Http.DEFAULT_UA, null, 12000);
+                return parseYtsJson(body, targetName, targetSize);
+            } catch (Exception e) { last = e; }
+        }
+        throw last != null ? last : new Exception("YTS unavailable");
+    }
+
+    static List<Candidate> parseYtsJson(String json, String targetName, long targetSize) throws Exception {
+        List<Candidate> out = new ArrayList<>();
+        JSONObject root = new JSONObject(json);
+        JSONObject data = root.optJSONObject("data");
+        if (data == null) return out;
+        JSONArray movies = data.optJSONArray("movies");
+        if (movies == null) return out;
+        int targetYear = extractYear(targetName);
+        for (int i = 0; i < movies.length(); i++) {
+            JSONObject m = movies.optJSONObject(i);
+            if (m == null) continue;
+            String title = m.optString("title", m.optString("title_long", ""));
+            String titleLong = m.optString("title_long", title);
+            int year = m.optInt("year", 0);
+            JSONArray ts = m.optJSONArray("torrents");
+            if (ts == null) continue;
+            for (int j = 0; j < ts.length(); j++) {
+                JSONObject t = ts.optJSONObject(j);
+                if (t == null) continue;
+                String hash = t.optString("hash", "").trim();
+                long sz = t.optLong("size_bytes", 0);
+                long seeds = t.optLong("seeds", 0);
+                String quality = t.optString("quality", "");
+                if (hash.length() < 32 || sz <= 0) continue;
+                boolean exact = targetSize > 0 && sz == targetSize;
+                if (!exact && targetYear > 0 && year > 0 && targetYear != year) continue;
+                int ns = similarity(stripExt(targetName), title);
+                if (!exact && ns < 40) continue;
+                String label = exact ? "YTS精确字节匹配" : ("YTS候选(" + quality + "·大小不同)");
+                String dn = titleLong.replace(' ', '.') + (quality.isEmpty() ? "" : "." + quality);
+                out.add(new Candidate(buildMagnet(hash, dn), hash, titleLong + " " + quality,
+                        titleLong, sz, exact, exact, Math.max(ns, exact ? 80 : ns), seeds,
+                        "yts", label, targetName));
+            }
+        }
         return out;
     }
 

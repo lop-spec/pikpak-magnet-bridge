@@ -40,17 +40,19 @@ public final class Engine {
         List<UiEvents.FileMatch> matches = new ArrayList<>();
         try {
             List<String> direct = PikPakParser.extractDirectMagnets(text);
+            List<String> httpLinks = PikPakParser.extractHttpDirectLinks(text);
             List<PikPakParser.ShareRef> refs = PikPakParser.extractShareLinks(text);
-            if (!direct.isEmpty()) {
-                UiEvents.get().log("文本中直接提取到 " + direct.size() + " 条磁力链接，无需解析网盘。");
+            if (!direct.isEmpty() || !httpLinks.isEmpty()) {
+                UiEvents.get().log("文本中直接提取到 " + direct.size() + " 条磁力链接、" + httpLinks.size() + " 条 HTTP 直链。");
                 List<Candidate> cands = directMagnetsToCandidates(direct);
+                for (String u : httpLinks) cands.add(httpLinkToCandidate(u));
                 UiEvents.get().directMagnets(cands);
                 bestList.addAll(cands);
                 if (refs.isEmpty()) return matches;
             }
             if (refs.isEmpty()) {
-                if (direct.isEmpty()) {
-                    UiEvents.get().log("未在文本中识别到 PikPak 分享链接 (/s/...) 或 magnet 链接。若是网盘内部链接 /drive/...，请使用「分享」导出的 /s/ 分享链接。");
+                if (direct.isEmpty() && httpLinks.isEmpty()) {
+                    UiEvents.get().log("未识别到 PikPak 分享链接 (/s/...)、magnet 或 HTTP 直链（视频/压缩包/镜像文件直链）。");
                 }
                 return matches;
             }
@@ -132,6 +134,17 @@ public final class Engine {
         cachedMatches.put(f.id, fm);
         UiEvents.get().fileMatch(fm);
         return fm;
+    }
+
+    private static Candidate httpLinkToCandidate(String url) {
+        String name = url;
+        int slash = url.lastIndexOf('/');
+        if (slash >= 0 && slash + 1 < url.length()) {
+            name = url.substring(slash + 1);
+            int q = name.indexOf('?');
+            if (q > 0) name = name.substring(0, q);
+        }
+        return new Candidate(url, "", name, name, 0, false, false, 100, 0, "http", "HTTP 直链（可复制给飞鸟自动识别）", name);
     }
 
     private static List<Candidate> directMagnetsToCandidates(List<String> mags) {

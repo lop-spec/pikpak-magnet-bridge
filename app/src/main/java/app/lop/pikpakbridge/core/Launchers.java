@@ -54,6 +54,24 @@ public final class Launchers {
         }
     }
 
+    public static void launchFeiniaoApp(Context ctx) {
+        String[] cmd = {"am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+                "-n", FEINIAO + "/.launcher_Activity"};
+        ShellBridge.CmdResult sh = ShellBridge.execShizuku(cmd, 10000);
+        if (sh.ok()) return;
+        ShellBridge.CmdResult dz = ShellBridge.execDhizuku(ctx, cmd, 10000);
+        if (dz.ok()) return;
+        try {
+            Intent it = ctx.getPackageManager().getLaunchIntentForPackage(FEINIAO);
+            if (it != null) {
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(it);
+            }
+        } catch (Exception e) {
+            UiEvents.get().log("拉起飞鸟失败: " + e.getMessage());
+        }
+    }
+
     public static String launchMagnetBackground(Context ctx, String magnet, String pkg) {
         String target = (pkg == null || pkg.isEmpty()) ? FEINIAO : pkg;
         String[] cmd = {"am", "start", "-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE", "-d", magnet, "-p", target};

@@ -31,6 +31,29 @@ public final class PikPakParser {
     private static final Pattern SHARE_URL_PATTERN = Pattern.compile("https?://(?:[a-zA-Z0-9-]+\\.)?(?:mypikpak\\.com|pikpakdrive\\.com)/s/([A-Za-z0-9_-]{12,})(?:/([A-Za-z0-9_-]{12,}))?[^\\s\"'<>）)\\]]*", Pattern.CASE_INSENSITIVE);
     private static final Pattern PASS_PATTERN = Pattern.compile("(?:提取码|pwd|pass_code)[=:：\\s]+([A-Za-z0-9]{4,10})", Pattern.CASE_INSENSITIVE);
     private static final Pattern SCRIPT_PATTERN = Pattern.compile("(?s)<script[^>]*>(.*?)</script>");
+    private static final Pattern HTTP_URL_PATTERN = Pattern.compile("https?://[^\\s\"'<>（）()\\[\\]]+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HTTP_FILE_EXT_PATTERN = Pattern.compile("(?i)\\.(?:mp4|mkv|avi|mov|flv|wmv|ts|m2ts|webm|m4v|mpg|mpeg|rmvb|mp3|flac|wav|m4a|aac|ogg|zip|rar|7z|iso|dmg|apk|pdf)$");
+
+    public static List<String> extractHttpDirectLinks(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null || text.isEmpty()) return out;
+        String cleaned = MAGNET_PATTERN.matcher(text).replaceAll(" ");
+        Set<String> seen = new LinkedHashSet<>();
+        Matcher m = HTTP_URL_PATTERN.matcher(cleaned);
+        while (m.find() && out.size() < 20) {
+            String u = m.group().replaceAll("[.,;，。；！!]+$", "");
+            if (SHARE_URL_PATTERN.matcher(u).find()) continue;
+            int schemeEnd = u.indexOf("://") + 3;
+            int slash = u.indexOf('/', schemeEnd);
+            String host = (slash < 0 ? u.substring(schemeEnd) : u.substring(schemeEnd, slash)).toLowerCase(Locale.US);
+            String path = (slash < 0 ? "" : u.substring(slash));
+            int q = path.indexOf('?');
+            if (q >= 0) path = path.substring(0, q);
+            boolean pikpakFile = (host.contains("mypikpak.com") || host.contains("pikpakdrive.com")) && !path.startsWith("/s/");
+            if ((pikpakFile || HTTP_FILE_EXT_PATTERN.matcher(path).matches()) && seen.add(u)) out.add(u);
+        }
+        return out;
+    }
 
     private PikPakParser() {}
 

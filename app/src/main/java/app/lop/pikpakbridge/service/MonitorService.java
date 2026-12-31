@@ -32,6 +32,8 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 
 import rikka.shizuku.Shizuku;
 
@@ -41,6 +43,10 @@ public class MonitorService extends Service {
     private static final String FG_CHANNEL = "bridge_fg_min";
     private static final String RESULT_CHANNEL = "bridge_result_silent";
     private static volatile boolean runningFlag = false;
+    private static volatile MonitorService sInstance;
+    private final java.util.Map<String, Long> selfWrites = Collections.synchronizedMap(new LinkedHashMap<String, Long>(32, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Long> eldest) { return size() > 32; }
+    });
 
     private volatile boolean running = false;
     private Thread worker;
@@ -54,6 +60,7 @@ public class MonitorService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        sInstance = this;
         createChannels();
     }
 
@@ -101,6 +108,7 @@ public class MonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        sInstance = null;
         running = false;
         runningFlag = false;
         closePipe();
@@ -210,11 +218,19 @@ public class MonitorService extends Service {
         }
     }
 
+    public static void writeClipboardStatic(String text) {
+        MonitorService s = sInstance;
+        if (s != null) s.writeClipboardPrivileged(text);
+    }
+
     private void onClipboardText(String text) {
         if (text == null || text.trim().isEmpty()) return;
-        boolean relevant = !PikPakParser.extractShareLinks(text).isEmpty() || !PikPakParser.extractDirectMagnets(text).isEmpty();
-        if (!relevant) return;
         String h = sha(text.trim());
+        Long selfAt = selfWrites.get(h);
+        if (selfAt != null && System.currentTimeMillis() - selfAt < 60000L) return;
+        boolean relevant = !PikPakParser.extractShareLinks(text).isEmpty() || !PikPakParser.extractDirectMagnets(text).isEmpty()
+                || !PikPakParser.extractHttpDirectLinks(text).isEmpty();
+        if (!relevant) return;
         long now = System.currentTimeMillis();
         if (h.equals(lastHandledHash) && now - lastHandledAt < 20000L) return;
         lastHandledHash = h;
@@ -223,14 +239,24 @@ public class MonitorService extends Service {
         new Thread(() -> {
             Engine.get().runSync(this, text, "剪贴板自动捕获", true, 5, (best, matches) -> {
                 List<Candidate> actionable = new ArrayList<>();
+                List<Candidate> httpDirect = new ArrayList<>();
                 int directCnt = 0;
                 for (Candidate c : best) {
+                    if ("http".equals(c.source)) { httpDirect.add(c); continue; }
                     if ("direct".equals(c.source)) { actionable.add(c); directCnt++; }
                     else if (c.exactSize && c.nameScore >= 20) actionable.add(c);
                 }
                 boolean autoWrite = Prefs.sp(this).getBoolean("auto_write_clip", true);
-                boolean autoLaunch = Prefs.sp(this).getBoolean("auto_launch_player", false);
+                boolean autoLaunch = Prefs.sp(this).getBoolean("auto_launch_player", true);
                 String magnetText = null;
+                if (!httpDirect.isEmpty() && actionable.isEmpty()) {
+                    String url = httpDirect.get(0).magnet;
+                    if (autoWrite) writeClipboardPrivileged(url);
+                    UiEvents.get().log("捕获到 HTTP 直链，已写入剪贴板，拉起飞鸟自动识别播放…");
+                    if (autoLaunch) Launchers.launchFeiniaoApp(this);
+                    postHttpNotification(url);
+                    return;
+                }
                 if (!actionable.isEmpty()) {
                     StringBuilder sb = new StringBuilder();
                     for (Candidate c : actionable) { if (sb.length() > 0) sb.append('\n'); sb.append(c.magnet); }
@@ -241,17 +267,34 @@ public class MonitorService extends Service {
                     }
                     if (autoLaunch) {
                         String msg = Launchers.launchMagnetBackground(this, actionable.get(0).magnet, Prefs.defaultPlayerPkg(this));
-                        UiEvents.get().log("自动拉起默认磁力播放器: " + (msg.isEmpty() ? "未成功，改由通知按钮拉起" : msg));
+                        UiEvents.get().log("自动拉起飞鸟/默认播放器: " + (msg.isEmpty() ? "未成功，改由通知按钮拉起" : msg));
                     }
                 } else {
-                    UiEvents.get().log("剪贴板链接解析完成，暂未找到精确字节匹配的磁力（可点通知查看候选或去磁力猫搜）。");
+                    UiEvents.get().log("剪贴板链接解析完成，暂未找到精确字节匹配的磁力（可打开应用手动点选相近候选）。");
                 }
                 postResultNotification(actionable, magnetText);
             });
         }, "clip-pipeline").start();
     }
 
+    private void postHttpNotification(String url) {
+        PendingIntent piMain = PendingIntent.getActivity(this, 103,
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = new Notification.Builder(this, RESULT_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_menu_share)
+                .setContentTitle("HTTP 直链已就绪")
+                .setContentText("已复制到剪贴板并拉起飞鸟；也可点下方按钮直接拉起")
+                .setContentIntent(piMain)
+                .setAutoCancel(true)
+                .setSound(null)
+                .setVibrate(new long[]{0});
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.notify(1002, b.build());
+    }
+
     private void writeClipboardPrivileged(String text) {
+        selfWrites.put(sha(text.trim()), System.currentTimeMillis());
         BufferedWriter w = writer;
         if (w != null) {
             try {
