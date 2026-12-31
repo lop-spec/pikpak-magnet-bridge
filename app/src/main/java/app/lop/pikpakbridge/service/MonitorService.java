@@ -240,24 +240,14 @@ public class MonitorService extends Service {
             Engine.get().runSync(this, text, "剪贴板自动捕获", true, 5, (best, matches) -> {
                 List<Candidate> actionable = new ArrayList<>();
                 List<Candidate> httpDirect = new ArrayList<>();
-                List<Candidate> streamDirect = new ArrayList<>();
                 int directCnt = 0;
                 for (Candidate c : best) {
-                    if ("pikpak_stream".equals(c.source)) { streamDirect.add(c); continue; }
                     if ("http".equals(c.source)) { httpDirect.add(c); continue; }
                     if ("direct".equals(c.source)) { actionable.add(c); directCnt++; }
                     else if (c.exactSize && c.nameScore >= 20) actionable.add(c);
                 }
                 boolean autoWrite = Prefs.sp(this).getBoolean("auto_write_clip", true);
                 boolean autoLaunch = Prefs.sp(this).getBoolean("auto_launch_player", true);
-                if (!streamDirect.isEmpty()) {
-                    String url = streamDirect.get(0).magnet;
-                    if (autoWrite) writeClipboardPrivileged(url);
-                    UiEvents.get().log("捕获到 PikPak 分享，已解析 " + streamDirect.size() + " 个原画直链，拉起到 AI 视频浏览器播放…");
-                    if (autoLaunch) Launchers.playInAiBrowser(this, url);
-                    postStreamNotification(streamDirect.size());
-                    return;
-                }
                 String magnetText = null;
                 if (!httpDirect.isEmpty() && actionable.isEmpty()) {
                     String url = httpDirect.get(0).magnet;
@@ -285,22 +275,6 @@ public class MonitorService extends Service {
                 postResultNotification(actionable, magnetText);
             });
         }, "clip-pipeline").start();
-    }
-
-    private void postStreamNotification(int count) {
-        PendingIntent piMain = PendingIntent.getActivity(this, 104,
-                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = new Notification.Builder(this, RESULT_CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_menu_share)
-                .setContentTitle("PikPak 原画直链已就绪")
-                .setContentText("已解析 " + count + " 个视频直链，正在拉起 AI 视频浏览器播放（点开可选集）")
-                .setContentIntent(piMain)
-                .setAutoCancel(true)
-                .setSound(null)
-                .setVibrate(new long[]{0});
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) nm.notify(1003, b.build());
     }
 
     private void postHttpNotification(String url) {

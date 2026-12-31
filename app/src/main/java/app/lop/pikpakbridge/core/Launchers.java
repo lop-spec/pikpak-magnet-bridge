@@ -13,8 +13,6 @@ public final class Launchers {
     public static final String MANKSON = "com.mankson.reader";
     public static final String HIKER = "com.hiker.youtoo";
     public static final String CAT_SEARCH = "com.magnet.torrent.cat";
-    public static final String[] AI_BROWSER_PKGS = {"com.lop.aivideobrowser.loplite", "com.lop.aivideobrowser"};
-    private static final String AI_PLAYER_CLASS = "fulguris.player.AiVideoPlayerActivity";
 
     private Launchers() {}
 
@@ -102,42 +100,6 @@ public final class Launchers {
         } catch (Exception ignored) {}
         ShellBridge.execShizuku(new String[]{"am", "start", "-n", CAT_SEARCH + "/com.xkang.activity.ShareActivity"}, 8000);
         Toast.makeText(ctx, "已复制关键词，请切换到磁力猫粘贴搜索", Toast.LENGTH_LONG).show();
-    }
-
-    public static void playInAiBrowser(Context ctx, String url) {
-        if (url == null || url.isEmpty()) return;
-        for (String pkg : AI_BROWSER_PKGS) {
-            String[] cmd = {"am", "start", "-a", "android.intent.action.VIEW", "-t", "video/*", "-d", url, "-n", pkg + "/" + AI_PLAYER_CLASS};
-            ShellBridge.CmdResult sh = ShellBridge.execShizuku(cmd, 12000);
-            if (sh.ok()) {
-                UiEvents.get().log("已通过 Shizuku 拉起 AI 视频浏览器播放（" + pkg + "）");
-                return;
-            }
-            ShellBridge.CmdResult dz = ShellBridge.execDhizuku(ctx, cmd, 12000);
-            if (dz.ok()) {
-                UiEvents.get().log("已通过 Dhizuku 拉起 AI 视频浏览器播放（" + pkg + "）");
-                return;
-            }
-        }
-        for (String pkg : AI_BROWSER_PKGS) {
-            try {
-                Intent it = new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*");
-                it.setClassName(pkg, AI_PLAYER_CLASS);
-                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(it);
-                UiEvents.get().log("已直接拉起 AI 视频浏览器播放（" + pkg + "）");
-                return;
-            } catch (Exception e) {
-                UiEvents.get().log("拉起 " + pkg + " 失败，尝试下一个: " + e.getMessage());
-            }
-        }
-        try {
-            Intent fallback = new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*");
-            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(fallback);
-        } catch (Exception e) {
-            UiEvents.get().log("拉起 AI 视频浏览器失败: " + e.getMessage());
-        }
     }
 
     public static void copyText(Context ctx, String text) {
