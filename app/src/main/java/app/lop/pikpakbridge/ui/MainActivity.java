@@ -143,6 +143,25 @@ public class MainActivity extends Activity implements UiEvents.Listener {
 
     private void handleIntent(Intent it, boolean fromCreate) {
         if (it == null) return;
+        if (it.getBooleanExtra("run_grant_shizuku", false)) {
+            it.removeExtra("run_grant_shizuku");
+            ShellBridge.connectShizuku(this);
+            mainHandler.postDelayed(() -> ShellBridge.requestShizukuPermission(this), 600L);
+        }
+        if (it.getBooleanExtra("run_grant_dhizuku", false)) {
+            it.removeExtra("run_grant_dhizuku");
+            mainHandler.postDelayed(() -> ShellBridge.requestDhizukuPermission(this), 600L);
+        }
+        String testMagnet = it.getStringExtra("test_launch_magnet");
+        if (testMagnet != null && !testMagnet.isEmpty()) {
+            it.removeExtra("test_launch_magnet");
+            final String pkg = it.getStringExtra("test_launch_pkg");
+            Launchers.launchMagnetForeground(this, testMagnet, pkg);
+        }
+        if (it.getBooleanExtra("run_selftest", false)) {
+            it.removeExtra("run_selftest");
+            runPrivilegeSelfTest();
+        }
         String action = it.getAction();
         String text = null;
         if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_PROCESS_TEXT.equals(action)) {
