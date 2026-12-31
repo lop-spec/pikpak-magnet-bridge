@@ -50,7 +50,7 @@ public final class PikPakParser {
             int q = path.indexOf('?');
             if (q >= 0) path = path.substring(0, q);
             boolean pikpakFile = (host.contains("mypikpak.com") || host.contains("pikpakdrive.com")) && !path.startsWith("/s/");
-            if ((pikpakFile || HTTP_FILE_EXT_PATTERN.matcher(path).matches()) && seen.add(u)) out.add(u);
+            if ((pikpakFile || HTTP_FILE_EXT_PATTERN.matcher(path).find()) && seen.add(u)) out.add(u);
         }
         return out;
     }
