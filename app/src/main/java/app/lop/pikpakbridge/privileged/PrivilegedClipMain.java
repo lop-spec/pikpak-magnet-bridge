@@ -26,12 +26,7 @@ public final class PrivilegedClipMain {
             Looper.prepareMainLooper();
             handler = new Handler(Looper.getMainLooper());
 
-            Context sysCtx = getSystemContext();
-            Context ctx = sysCtx;
-            try {
-                ctx = sysCtx.createPackageContext("com.android.shell", Context.CONTEXT_IGNORE_SECURITY);
-            } catch (Throwable ignored) {}
-            cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            cm = buildShellClipboardManager();
             if (cm == null) throw new IllegalStateException("ClipboardManager is null");
 
             out.println("READY\t" + android.os.Process.myUid());
@@ -91,11 +86,35 @@ public final class PrivilegedClipMain {
         }
     }
 
-    private static Context getSystemContext() throws Exception {
+
+    private static ClipboardManager buildShellClipboardManager() throws Exception {
         Class<?> at = Class.forName("android.app.ActivityThread");
         Object obj = at.getMethod("systemMain").invoke(null);
-        return (Context) at.getMethod("getSystemContext").invoke(obj);
+        final Context sysCtx = (Context) at.getMethod("getSystemContext").invoke(obj);
+        Context wrapped = new android.content.ContextWrapper(sysCtx) {
+            @Override public String getPackageName() { return "com.android.shell"; }
+            @Override public String getOpPackageName() { return "com.android.shell"; }
+            @Override public String getBasePackageName() { return "com.android.shell"; }
+        };
+        ClipboardManager cm = null;
+        try {
+            java.lang.reflect.Constructor<ClipboardManager> c = ClipboardManager.class.getDeclaredConstructor(Context.class, android.os.Handler.class);
+            c.setAccessible(true);
+            cm = c.newInstance(wrapped, new android.os.Handler(android.os.Looper.getMainLooper()));
+        } catch (Throwable ignored) {}
+        if (cm == null) {
+            cm = (ClipboardManager) wrapped.getSystemService(Context.CLIPBOARD_SERVICE);
+        }
+        if (cm != null) {
+            try {
+                java.lang.reflect.Field f = ClipboardManager.class.getDeclaredField("mContext");
+                f.setAccessible(true);
+                f.set(cm, wrapped);
+            } catch (Throwable ignored) {}
+        }
+        return cm;
     }
+
 
     private static synchronized void emitCurrent(boolean force) {
         try {
