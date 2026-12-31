@@ -43,9 +43,8 @@ public class CoreLogicTest {
     @Test
     public void testDevalueAndFolderChildren() throws Exception {
         TableBuilder b = new TableBuilder();
-        b.rows.add(new JSONArray()); // 0
-        b.rows.add(new JSONObject()); // 1
-        b.rows.add(new JSONObject()); // 2
+        b.rows.add(new JSONObject()); // 0 -> {"data": 1}
+        b.rows.add(new JSONObject()); // 1 -> data map {"$meta":..., "$children":...}
 
         int sOk = b.str("OK");
         int sKindF = b.str("drive#folder");
@@ -66,9 +65,8 @@ public class CoreLogicTest {
         int iRootMeta = b.obj(new JSONObject().put("title", sRootName).put("share_status", sOk).put("files", new JSONArray().put(iRootItem)));
         int iChildList = b.obj(new JSONObject().put("share_status", sOk).put("files", new JSONArray().put(iChildItem)));
 
-        b.set(2, new JSONObject().put("$meta", iRootMeta).put("$children", iChildList));
-        b.set(1, new JSONObject().put("data", 2));
-        b.set(0, new JSONArray().put(1));
+        b.set(1, new JSONObject().put("$meta", iRootMeta).put("$children", iChildList));
+        b.set(0, new JSONObject().put("data", 1));
 
         JSONArray table = b.build();
         Map<String, Object> rootMap = Devalue.asMap(new Devalue(table).resolveRoot());
