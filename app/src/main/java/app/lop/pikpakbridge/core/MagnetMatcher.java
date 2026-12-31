@@ -260,6 +260,10 @@ public final class MagnetMatcher {
 
     private static List<InnerFile> apibayFiles(String id, Proxy proxy) throws Exception {
         String body = Http.getString("https://apibay.org/f.php?id=" + urlEnc(id), proxy, Http.DEFAULT_UA, null, 10000);
+        return parseApibayFilesJson(body);
+    }
+
+    static List<InnerFile> parseApibayFilesJson(String body) throws Exception {
         JSONArray arr = new JSONArray(body);
         List<InnerFile> out = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) {

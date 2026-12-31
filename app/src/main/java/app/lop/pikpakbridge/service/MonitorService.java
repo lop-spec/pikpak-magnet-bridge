@@ -222,27 +222,31 @@ public class MonitorService extends Service {
 
         new Thread(() -> {
             Engine.get().runSync(this, text, "剪贴板自动捕获", true, 5, (best, matches) -> {
-                List<Candidate> exacts = new ArrayList<>();
-                for (Candidate c : best) if (c.exactSize) exacts.add(c);
+                List<Candidate> actionable = new ArrayList<>();
+                int directCnt = 0;
+                for (Candidate c : best) {
+                    if ("direct".equals(c.source)) { actionable.add(c); directCnt++; }
+                    else if (c.exactSize && c.nameScore >= 20) actionable.add(c);
+                }
                 boolean autoWrite = Prefs.sp(this).getBoolean("auto_write_clip", true);
                 boolean autoLaunch = Prefs.sp(this).getBoolean("auto_launch_player", false);
                 String magnetText = null;
-                if (!exacts.isEmpty()) {
+                if (!actionable.isEmpty()) {
                     StringBuilder sb = new StringBuilder();
-                    for (Candidate c : exacts) { if (sb.length() > 0) sb.append('\n'); sb.append(c.magnet); }
+                    for (Candidate c : actionable) { if (sb.length() > 0) sb.append('\n'); sb.append(c.magnet); }
                     magnetText = sb.toString();
                     if (autoWrite) {
                         writeClipboardPrivileged(magnetText);
-                        UiEvents.get().log("已将 " + exacts.size() + " 条精确匹配磁力写回剪贴板。");
+                        UiEvents.get().log("已自动把 " + actionable.size() + " 条磁力写回剪贴板（直接磁力 " + directCnt + " 条，精确字节匹配 " + (actionable.size() - directCnt) + " 条）。");
                     }
                     if (autoLaunch) {
-                        String msg = Launchers.launchMagnetBackground(this, exacts.get(0).magnet, Prefs.defaultPlayerPkg(this));
-                        if (!msg.isEmpty()) UiEvents.get().log(msg);
+                        String msg = Launchers.launchMagnetBackground(this, actionable.get(0).magnet, Prefs.defaultPlayerPkg(this));
+                        UiEvents.get().log("自动拉起默认磁力播放器: " + (msg.isEmpty() ? "未成功，改由通知按钮拉起" : msg));
                     }
                 } else {
-                    UiEvents.get().log("剪贴板链接解析完成，但未找到精确字节匹配的磁力（已保留候选结果，点击通知查看详情）。");
+                    UiEvents.get().log("剪贴板链接解析完成，暂未找到精确字节匹配的磁力（可点通知查看候选或去磁力猫搜）。");
                 }
-                postResultNotification(exacts, magnetText);
+                postResultNotification(actionable, magnetText);
             });
         }, "clip-pipeline").start();
     }

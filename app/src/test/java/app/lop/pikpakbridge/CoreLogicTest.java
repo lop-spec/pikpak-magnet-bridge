@@ -104,6 +104,29 @@ public class CoreLogicTest {
     }
 
     @Test
+    public void testRealApibayFileListExactByteMatch() throws Exception {
+        String sample = "[{\"name\":[\"[TutsNode.net] - Blender Masterclass Learn 3D Modeling from AZ\\\\/6 - Advanced Animation Simulation\\\\/63 - Cloth Simulation.mp4\"],\"size\":[335012137]}," +
+                "{\"name\":[\"TutsNode.net.txt\"],\"size\":[63]}]";
+        Method m = MagnetMatcher.class.getDeclaredMethod("parseApibayFilesJson", String.class);
+        m.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<Object> files = (List<Object>) m.invoke(null, sample);
+        assertEquals(2, files.size());
+        Field pathF = files.get(0).getClass().getField("path");
+        Field sizeF = files.get(0).getClass().getField("size");
+        long targetSize = 335012137L;
+        int exactCount = 0;
+        String matchedPath = "";
+        for (Object f : files) {
+            long sz = sizeF.getLong(f);
+            if (sz == targetSize) { exactCount++; matchedPath = (String) pathF.get(f); }
+        }
+        assertEquals(1, exactCount);
+        assertTrue(matchedPath.endsWith("63 - Cloth Simulation.mp4"));
+        assertTrue(MagnetMatcher.buildQueries("63 - Cloth Simulation.mp4").size() >= 1);
+    }
+
+    @Test
     public void testDmhyXmlExactLengthMatching() throws Exception {
         String xml = "<?xml version=\"1.0\"?><rss><channel><item><title>Lesson 01</title>" +
                 "<enclosure url=\"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\" length=\"123456\" type=\"application/x-bittorrent\"/>" +

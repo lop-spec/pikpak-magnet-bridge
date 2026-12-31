@@ -201,24 +201,38 @@ public final class ShellBridge {
     }
 
     private static CmdResult readProcess(Process p, int timeoutMs) {
+        java.util.concurrent.FutureTask<byte[]> outTask = new java.util.concurrent.FutureTask<>(() -> readAll(p.getInputStream()));
+        java.util.concurrent.FutureTask<byte[]> errTask = new java.util.concurrent.FutureTask<>(() -> readAll(p.getErrorStream()));
+        Thread t1 = new Thread(outTask, "proc-out"), t2 = new Thread(errTask, "proc-err");
+        t1.setDaemon(true); t2.setDaemon(true);
+        t1.start(); t2.start();
+        String out = "", err = "", note = "";
         try {
-            java.util.concurrent.FutureTask<byte[]> outTask = new java.util.concurrent.FutureTask<>(() -> readAll(p.getInputStream()));
-            java.util.concurrent.FutureTask<byte[]> errTask = new java.util.concurrent.FutureTask<>(() -> readAll(p.getErrorStream()));
-            Thread t1 = new Thread(outTask), t2 = new Thread(errTask);
-            t1.start(); t2.start();
             boolean fin = p.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
             if (!fin) {
-                p.destroy();
-                return new CmdResult(-1, "", "执行超时");
+                note = "执行超时(" + timeoutMs + "ms) ";
             }
-            int code = p.exitValue();
-            byte[] out = outTask.get(3, TimeUnit.SECONDS);
-            byte[] err = errTask.get(3, TimeUnit.SECONDS);
-            return new CmdResult(code, new String(out, StandardCharsets.UTF_8), new String(err, StandardCharsets.UTF_8));
         } catch (Throwable t) {
-            try { p.destroy(); } catch (Exception ignored) {}
-            return new CmdResult(-1, "", String.valueOf(t.getMessage()));
+            note = "waitFor异常:" + t.getMessage() + " ";
         }
+        try { byte[] b = outTask.get(2, TimeUnit.SECONDS); out = new String(b, StandardCharsets.UTF_8); }
+        catch (Throwable t) { outTask.cancel(true); err += "[out read timeout] "; }
+        try { byte[] b = errTask.get(2, TimeUnit.SECONDS); err += new String(b, StandardCharsets.UTF_8); }
+        catch (Throwable t) { errTask.cancel(true); }
+        int code = 0;
+        try { code = p.exitValue(); }
+        catch (Throwable t) {
+            try { p.waitFor(1500L, TimeUnit.MILLISECONDS); code = p.exitValue(); }
+            catch (Throwable ignored) {
+                if (note.isEmpty()) note = "进程流已EOF但exitValue未就绪 ";
+            }
+        }
+        if (code != 0 || note.contains("超时")) {
+            try { p.destroy(); } catch (Throwable ignored) {}
+        } else {
+            try { p.destroy(); } catch (Throwable ignored) {}
+        }
+        return new CmdResult(code, out, (note + err).trim());
     }
 
     public static class CmdResult {

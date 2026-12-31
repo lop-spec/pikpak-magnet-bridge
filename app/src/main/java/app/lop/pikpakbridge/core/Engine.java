@@ -46,14 +46,12 @@ public final class Engine {
                 List<Candidate> cands = directMagnetsToCandidates(direct);
                 UiEvents.get().directMagnets(cands);
                 bestList.addAll(cands);
-                if (cb != null) cb.onDone(bestList, matches);
                 if (refs.isEmpty()) return matches;
             }
             if (refs.isEmpty()) {
                 if (direct.isEmpty()) {
                     UiEvents.get().log("未在文本中识别到 PikPak 分享链接 (/s/...) 或 magnet 链接。若是网盘内部链接 /drive/...，请使用「分享」导出的 /s/ 分享链接。");
                 }
-                if (cb != null) cb.onDone(bestList, matches);
                 return matches;
             }
             int count = Math.min(3, refs.size());
@@ -98,7 +96,9 @@ public final class Engine {
         } catch (Exception e) {
             UiEvents.get().log("处理异常: " + e.getMessage());
         } finally {
-            if (cb != null) cb.onDone(bestList, matches);
+            if (cb != null) {
+                try { cb.onDone(bestList, matches); } catch (Exception ignored) {}
+            }
         }
         return matches;
     }
