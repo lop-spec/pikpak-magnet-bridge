@@ -16,7 +16,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,8 +27,11 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Run unit tests and assemble signed release APK
-        run: gradle --no-daemon --stacktrace testReleaseUnitTest assembleRelease
+      - name: Assemble signed release APK
+        run: gradle --no-daemon --stacktrace assembleRelease
+
+      - name: Run unit tests
+        run: gradle --no-daemon --stacktrace testReleaseUnitTest
 
       - name: Hash APK
         run: |
@@ -36,9 +39,19 @@ jobs:
           ls -lh app/build/outputs/apk/release/pikpak-bridge.apk
 
       - name: Upload APK artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pikpak-bridge-apk
           path: app/build/outputs/apk/release/pikpak-bridge.apk
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
+
+      - name: Upload unit test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: app/build/test-results/
+          if-no-files-found: warn
+          retention-days: 3
