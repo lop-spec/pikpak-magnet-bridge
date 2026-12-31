@@ -12,6 +12,7 @@ import org.junit.Test;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -31,53 +32,51 @@ public class CoreLogicTest {
         assertTrue(mags.get(0).startsWith("magnet:?xt=urn:btih:0123456789abcdef"));
     }
 
+    private static class TableBuilder {
+        final List<Object> rows = new ArrayList<>();
+        int str(String s) { rows.add(s); return rows.size() - 1; }
+        int obj(JSONObject o) { rows.add(o); return rows.size() - 1; }
+        void set(int idx, Object o) { rows.set(idx, o); }
+        JSONArray build() { JSONArray a = new JSONArray(); for (Object r : rows) a.put(r); return a; }
+    }
+
     @Test
     public void testDevalueAndFolderChildren() throws Exception {
-        java.util.List<Object> raw = new java.util.ArrayList<>();
-        raw.add(new JSONArray());
-        raw.add(new JSONArray()); // 0 placeholder
-        raw.add(new JSONObject()); // 1
-        raw.add(new JSONObject()); // 2
-        raw.add(new JSONObject()); // 3
-        raw.add("OK"); // 4
-        raw.add("drive#folder"); // 5
-        raw.add("ROOT_ID"); // 6
-        raw.add("RootDir"); // 7
-        raw.add(""); // 8
-        raw.add(""); // 9 hash
-        raw.add(""); // 10 ext
-        raw.add("drive#file"); // 11
-        raw.add("VID_ID"); // 12
-        raw.add("lesson01.mp4"); // 13
-        raw.add("123456"); // 14
-        raw.add("mkv"); // not used
+        TableBuilder b = new TableBuilder();
+        b.rows.add(new JSONArray()); // 0
+        b.rows.add(new JSONObject()); // 1
+        b.rows.add(new JSONObject()); // 2
 
-        JSONObject rootObj = new JSONObject().put("data", 2);
-        JSONObject dataObj = new JSONObject().put("$rootMeta", 3).put("$children", 4);
-        JSONObject rootMeta = new JSONObject().put("title", 7).put("share_status", 4).put("files", new JSONArray().put(5));
-        JSONObject childList = new JSONObject().put("files", new JSONArray().put(6));
-        JSONObject rootFolderItem = new JSONObject().put("kind", 5).put("id", 6).put("name", 7).put("parent_id", 8).put("size", 9).put("hash", 9).put("file_extension", 10);
-        JSONObject childItem = new JSONObject().put("kind", 11).put("id", 12).put("name", 13).put("parent_id", 6).put("size", 14).put("hash", 9).put("file_extension", 10);
+        int sOk = b.str("OK");
+        int sKindF = b.str("drive#folder");
+        int sKindFile = b.str("drive#file");
+        int sRootId = b.str("ROOT_ID");
+        int sRootName = b.str("RootDir");
+        int sExt = b.str(".mp4");
+        int sHash = b.str("HASH");
+        int sChildName = b.str("lesson01.mp4");
+        int sChildSize = b.str("123456");
 
-        raw.set(0, new JSONArray().put(1));
-        raw.set(1, rootObj);
-        raw.set(2, dataObj);
-        raw.set(3, rootMeta);
-        raw.set(4, childList);
-        raw.set(5, rootFolderItem);
-        raw.set(6, childItem);
+        int iChildItem = b.obj(new JSONObject().put("kind", sKindFile).put("id", sRootId + 1).put("name", sChildName).put("parent_id", sRootId).put("size", sChildSize).put("hash", sHash).put("file_extension", sExt));
+        // fix child id distinct string:
+        int sChildId = b.str("VID_ID");
+        b.set(iChildItem, new JSONObject().put("kind", sKindFile).put("id", sChildId).put("name", sChildName).put("parent_id", sRootId).put("size", sChildSize).put("hash", sHash).put("file_extension", sExt));
 
-        JSONArray table = new JSONArray();
-        for (Object o : raw) table.put(o);
+        int iRootItem = b.obj(new JSONObject().put("kind", sKindF).put("id", sRootId).put("name", sRootName).put("parent_id", sOk).put("size", sChildSize));
+        int iRootMeta = b.obj(new JSONObject().put("title", sRootName).put("share_status", sOk).put("files", new JSONArray().put(iRootItem)));
+        int iChildList = b.obj(new JSONObject().put("share_status", sOk).put("files", new JSONArray().put(iChildItem)));
 
-        Devalue dv = new Devalue(table);
-        Map<String, Object> rootMap = Devalue.asMap(dv.resolveRoot());
+        b.set(2, new JSONObject().put("$meta", iRootMeta).put("$children", iChildList));
+        b.set(1, new JSONObject().put("data", 2));
+        b.set(0, new JSONArray().put(1));
+
+        JSONArray table = b.build();
+        Map<String, Object> rootMap = Devalue.asMap(new Devalue(table).resolveRoot());
         assertNotNull(rootMap);
         Map<String, Object> dataMap = Devalue.asMap(rootMap.get("data"));
         assertNotNull(dataMap);
         List<Object> fs = Devalue.asList(Devalue.asMap(dataMap.get("$children")).get("files"));
         assertEquals(1, fs.size());
-        PFile childP = new PFile("x", "y", 1, "drive#file", "", "", "");
         assertEquals("lesson01.mp4", Devalue.asMap(fs.get(0)).get("name"));
 
         String html = "<html><body><script>" + table.toString() + "</script></body></html>";

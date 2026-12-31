@@ -7,10 +7,6 @@ import app.lop.pikpakbridge.util.Http;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.xmlpull.v1.XmlPullParser;
-import org.xmlpull.v1.XmlPullParserFactory;
-
-import java.io.StringReader;
 import java.net.Proxy;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -338,50 +334,52 @@ public final class MagnetMatcher {
         return parseDmhyXml(xml, targetName, targetSize, opt);
     }
 
-    static List<Candidate> parseDmhyXml(String xml, String targetName, long targetSize, Options opt) throws Exception {
-        XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
-        XmlPullParser parser = factory.newPullParser();
-        parser.setInput(new StringReader(xml));
+    private static final Pattern ITEM_BLOCK = Pattern.compile("(?s)<item\\b[^>]*>(.*?)</item>");
+    private static final Pattern TITLE_TAG = Pattern.compile("(?s)<title[^>]*>(.*?)</title>");
+    private static final Pattern ENCLOSURE_TAG = Pattern.compile("(?s)<enclosure\\b([^>]*?)/?>");
+    private static final Pattern ATTR_RE = Pattern.compile("([a-zA-Z0-9_:-]+)=\"([^\"]*)\"");
+
+    static List<Candidate> parseDmhyXml(String xml, String targetName, long targetSize, Options opt) {
         List<Candidate> out = new ArrayList<>();
-        int event = parser.getEventType();
-        String title = null, link = null, magnet = null, lengthAttr = null;
-        boolean inItem = false;
-        while (event != XmlPullParser.END_DOCUMENT) {
-            String tag = parser.getName();
-            if (event == XmlPullParser.START_TAG) {
-                if ("item".equals(tag)) {
-                    inItem = true; title = null; link = null; magnet = null; lengthAttr = null;
-                } else if (inItem && "enclosure".equals(tag)) {
-                    String u = parser.getAttributeValue(null, "url");
-                    lengthAttr = parser.getAttributeValue(null, "length");
-                    if (u != null && u.startsWith("magnet:")) magnet = u;
-                }
-            } else if (event == XmlPullParser.TEXT) {
-                if (inItem && tag != null) {
-                    String text = parser.getText();
-                    if ("title".equals(tag)) title = text;
-                    else if ("link".equals(tag)) link = text;
-                    else if (text != null && text.contains("magnet:?xt=")) {
-                        Matcher m = HTML_MAGNET.matcher(text);
-                        if (m.find()) magnet = m.group();
-                    }
-                }
-            } else if (event == XmlPullParser.END_TAG && "item".equals(tag) && inItem) {
-                inItem = false;
-                if (magnet != null) {
-                    String btih = extractBtih(magnet);
-                    long len = parseLongSafe(lengthAttr, 0);
-                    boolean exact = len > 0 && len == targetSize;
-                    if (exact || opt.includeNonExact) {
-                        int ns = similarity(targetName, title == null ? "" : stripExt(title));
-                        out.add(new Candidate(magnet, btih, title, title, len, exact, false, ns, 0, "dmhy",
-                                exact ? "RSS长度精确匹配" : "中文RSS候选(未核字节大小)", targetName));
-                    }
+        Matcher im = ITEM_BLOCK.matcher(xml);
+        while (im.find()) {
+            String block = im.group(1);
+            String title = "";
+            Matcher tm = TITLE_TAG.matcher(block);
+            if (tm.find()) title = cleanXmlText(tm.group(1));
+            String magnet = null, lengthAttr = null;
+            Matcher em = ENCLOSURE_TAG.matcher(block);
+            if (em.find()) {
+                String attrs = em.group(1);
+                Matcher am = ATTR_RE.matcher(attrs);
+                while (am.find()) {
+                    String k = am.group(1), v = cleanXmlText(am.group(2));
+                    if ("url".equals(k) && v.startsWith("magnet:")) magnet = v;
+                    if ("length".equals(k)) lengthAttr = v;
                 }
             }
-            event = parser.next();
+            if (magnet == null) {
+                Matcher mm = HTML_MAGNET.matcher(block);
+                if (mm.find()) magnet = mm.group().replace("&amp;", "&");
+            }
+            if (magnet != null) {
+                String btih = extractBtih(magnet);
+                long len = parseLongSafe(lengthAttr, 0);
+                boolean exact = len > 0 && len == targetSize;
+                if (exact || opt.includeNonExact) {
+                    int ns = similarity(targetName, stripExt(title));
+                    out.add(new Candidate(magnet, btih, title, title, len, exact, false, ns, 0, "dmhy",
+                            exact ? "RSS长度精确匹配" : "中文RSS候选(未核字节大小)", targetName));
+                }
+            }
         }
         return out;
+    }
+
+    private static String cleanXmlText(String s) {
+        if (s == null) return "";
+        String t = s.replace("<![CDATA[", "").replace("]]>", "").trim();
+        return t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"");
     }
 
     private static long parseLongSafe(String s, long def) {
