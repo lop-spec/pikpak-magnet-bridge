@@ -186,7 +186,7 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView title = text("磁力桥", 26, INK, true);
         titleCol.addView(title);
-        TextView sub = text("复制链接，秒找磁力/直链，一键飞鸟播", 13, MUTED, false);
+        TextView sub = text("PikPak 分享直链秒播，磁力一键起飞鸟", 13, MUTED, false);
         sub.setPadding(0, dp(2), 0, 0);
         titleCol.addView(sub);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -202,7 +202,7 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         header.addView(more);
         root.addView(header);
 
-        TextView hint = text("支持 PikPak 分享链接、磁力链接、HTTP 直链。分享链接按精确字节大小匹配磁力；HTTP 直链一键写剪贴板并拉起飞鸟自动识别。", 12, MUTED, false);
+        TextView hint = text("PikPak 分享链接直接提取原画直链交给 AI 视频浏览器播放（无需磁力与会员）；磁力链直接拉起飞鸟；HTTP 直链复制给飞鸟识别。", 12, MUTED, false);
         hint.setPadding(dp(2), dp(8), dp(2), dp(14));
         root.addView(hint);
 
@@ -357,7 +357,10 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         runConvert(text, true);
     }
 
+    private volatile boolean autoPlayStreamOnResult = false;
+
     private void runConvert(String text, boolean autoMatch) {
+        autoPlayStreamOnResult = autoMatch;
         if (text == null || text.trim().isEmpty()) {
             Toast.makeText(this, "先粘贴一个链接吧", Toast.LENGTH_SHORT).show();
             return;
@@ -560,11 +563,22 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         v.setOrientation(LinearLayout.VERTICAL);
         v.setPadding(0, dp(6), 0, dp(8));
 
+        boolean isStream = "pikpak_stream".equals(c.source);
+        if (isStream && c.title != null && !c.title.isEmpty()) {
+            TextView titleTv = text(c.title, 14, INK, true);
+            titleTv.setMaxLines(2);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            titleTv.setPadding(0, 0, 0, dp(4));
+            v.addView(titleTv);
+        }
+
         LinearLayout bRow = new LinearLayout(this);
         bRow.setOrientation(LinearLayout.HORIZONTAL);
         bRow.setGravity(Gravity.CENTER_VERTICAL);
         boolean isHttp = "http".equals(c.source) || c.magnet.startsWith("http");
-        if (isHttp) {
+        if (isStream) {
+            bRow.addView(badge("原画直链", Color.parseColor("#DCFCE7"), Color.parseColor("#15803D")));
+        } else if (isHttp) {
             bRow.addView(badge("HTTP 直链", Color.parseColor("#DBEAFE"), Color.parseColor("#1D4ED8")));
         } else if ("direct".equals(c.source)) {
             bRow.addView(badge("磁力链接", Color.parseColor("#DBEAFE"), Color.parseColor("#1D4ED8")));
@@ -573,7 +587,8 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         } else {
             bRow.addView(badge("大小不同 · 相近", Color.parseColor("#FEF3C7"), Color.parseColor("#B45309")));
         }
-        TextView metaTv = text(isHttp ? "HTTP 直链 · 复制给飞鸟自动识别" : (c.sizeBytes > 0 ? PFile.formatSize(c.sizeBytes) + (c.seeders > 0 ? " · 做种 " + c.seeders : "") : "来自链接"), 11, MUTED, false);
+        TextView metaTv = text(isStream ? PFile.formatSize(c.sizeBytes) + " · 国内直连免会员播放"
+                : (isHttp ? "HTTP 直链 · 复制给飞鸟自动识别" : (c.sizeBytes > 0 ? PFile.formatSize(c.sizeBytes) + (c.seeders > 0 ? " · 做种 " + c.seeders : "") : "来自链接")), 11, MUTED, false);
         metaTv.setSingleLine(true);
         metaTv.setEllipsize(TextUtils.TruncateAt.END);
         bRow.addView(metaTv);
@@ -598,13 +613,14 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         v.addView(actions, ap);
 
-        TextView bFeiniao = pill("飞鸟播", PRIMARY, Color.WHITE, x -> openInFeiniao(c));
+        TextView bFeiniao = pill(isStream ? "AI浏览器播" : "飞鸟播", PRIMARY, Color.WHITE,
+                x -> { if (isStream) openInAiBrowser(c); else openInFeiniao(c); });
         LinearLayout.LayoutParams wf = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
         wf.setMargins(0, 0, dp(8), 0);
         bFeiniao.setLayoutParams(wf);
         bFeiniao.setPadding(dp(6), dp(9), dp(6), dp(9));
         actions.addView(bFeiniao);
-        if (!isHttp) {
+        if (!isHttp && !isStream) {
             TextView bMankson = pill("磁力猫", PRIMARY_SOFT, PRIMARY, x -> Launchers.launchMagnetForeground(this, c.magnet, Launchers.MANKSON));
             LinearLayout.LayoutParams wm = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             wm.setMargins(0, 0, dp(8), 0);
@@ -621,6 +637,12 @@ public class MainActivity extends Activity implements UiEvents.Listener {
         bCopy.setPadding(dp(6), dp(9), dp(6), dp(9));
         actions.addView(bCopy);
         return v;
+    }
+
+    private void openInAiBrowser(Candidate c) {
+        copyText(c.magnet);
+        new Thread(() -> Launchers.playInAiBrowser(this, c.magnet), "open-aibrowser").start();
+        Toast.makeText(this, "已交给 AI 视频浏览器播放（直链也已复制）", Toast.LENGTH_SHORT).show();
     }
 
     private void openInFeiniao(Candidate c) {
@@ -766,6 +788,7 @@ public class MainActivity extends Activity implements UiEvents.Listener {
 
     @Override
     public void onShareParsed(String originLabel, PikPakParser.ShareResult result) {
+        autoPlayStreamOnResult = false;
         showShareResult(originLabel, result);
     }
 
@@ -780,8 +803,12 @@ public class MainActivity extends Activity implements UiEvents.Listener {
 
     @Override
     public void onDirectMagnets(List<Candidate> candidates) {
+        boolean isStream = candidates != null && !candidates.isEmpty() && "pikpak_stream".equals(candidates.get(0).source);
+        boolean doAutoPlay = isStream && autoPlayStreamOnResult;
+        autoPlayStreamOnResult = false;
         statusLine.setVisibility(View.VISIBLE);
-        statusLine.setText("已提取链接，点击下方按钮在飞鸟播放：");
+        statusLine.setText(isStream ? (candidates.size() + " 个视频原画直链已就绪 · 点「AI浏览器播」直接看：")
+                : "已提取链接，点击下方按钮在飞鸟播放：");
         resultsBox.removeAllViews();
         fileStateBoxes.clear();
         currentFiles.clear();
@@ -790,5 +817,10 @@ public class MainActivity extends Activity implements UiEvents.Listener {
             for (Candidate c : candidates) box.addView(buildCandidateBlock(c, false));
         }
         resultsBox.addView(box);
+        if (doAutoPlay) {
+            String firstUrl = candidates.get(0).magnet;
+            Toast.makeText(this, "正在交给 AI 视频浏览器播放第一集，其余点列表选集", Toast.LENGTH_LONG).show();
+            new Thread(() -> Launchers.playInAiBrowser(this, firstUrl), "auto-aibrowser").start();
+        }
     }
 }

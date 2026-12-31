@@ -1,6 +1,7 @@
 package app.lop.pikpakbridge;
 
 import app.lop.pikpakbridge.core.MagnetMatcher;
+import app.lop.pikpakbridge.core.PikPakDirect;
 import app.lop.pikpakbridge.core.PikPakParser;
 import app.lop.pikpakbridge.model.Candidate;
 import app.lop.pikpakbridge.model.PFile;
@@ -180,5 +181,28 @@ public class CoreLogicTest {
         List<Candidate> list = (List<Candidate>) m.invoke(null, xml, "Lesson 01.mp4", 123456L, opt);
         assertEquals(1, list.size());
         assertTrue(list.get(0).exactSize);
+    }
+
+    @Test
+    public void testPikPakDirectOriginalStreamPickingAndPassToken() throws Exception {
+        JSONObject info = new JSONObject()
+                .put("name", "demo.mp4")
+                .put("web_content_link", "")
+                .put("medias", new JSONArray()
+                        .put(new JSONObject().put("media_name", "480P").put("link", new JSONObject().put("url", "https://dl-a-1.mypikpak.com/download/?fid=small&sign=xyz")))
+                        .put(new JSONObject().put("media_name", "Original").put("link", new JSONObject().put("url", "https://dl-a-1.mypikpak.com/download/?fid=orig&sign=xyz"))));
+        String url = PikPakDirect.pickStreamUrl(info);
+        assertEquals("https://dl-a-1.pikpakdrive.com/download/?fid=orig&sign=xyz", url);
+
+        JSONObject fallback = new JSONObject().put("web_content_link", "https://dl-b-2.mypikpak.com/download/?fid=web").put("medias", new JSONArray());
+        assertEquals("https://dl-b-2.pikpakdrive.com/download/?fid=web", PikPakDirect.pickStreamUrl(fallback));
+
+        String html = "<html><script>[{\"data\":1},{\"s\":2},{\"st\":3,\"share_status\":4,\"pass_code_token\":5,\"files\":6},\"s\",\"OK\",\"PCTL_TOKEN\",[]]</script></html>";
+        Method m = PikPakParser.class.getDeclaredMethod("parseLevelHtml", String.class, String.class);
+        m.setAccessible(true);
+        Object lr = m.invoke(null, html, null);
+        Field mf = lr.getClass().getField("meta");
+        Map<String, Object> meta = (Map<String, Object>) mf.get(lr);
+        assertEquals("PCTL_TOKEN", meta.get("pass_code_token"));
     }
 }

@@ -75,6 +75,14 @@ public final class Engine {
                 UiEvents.get().log("解析完成 (" + (System.currentTimeMillis() - t0) + " ms): 标题=" + sr.title
                         + "，文件=" + sr.files.size() + "，其中视频=" + vids + "，状态=" + sr.shareStatus + "。 " + String.join("；", sr.notes));
                 for (String n : sr.notes) UiEvents.get().log("  · " + n);
+
+                List<Candidate> streams = PikPakDirect.resolveVideos(ctx, ref, sr, 50);
+                if (!streams.isEmpty()) {
+                    UiEvents.get().directMagnets(streams);
+                    bestList.addAll(streams);
+                    continue;
+                }
+                UiEvents.get().log("直链提取无结果，展示文件列表并可手动找磁力。");
                 UiEvents.get().shareParsed(origin, sr);
 
                 if (autoMatch) {

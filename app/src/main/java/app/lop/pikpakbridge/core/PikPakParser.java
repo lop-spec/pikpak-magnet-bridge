@@ -126,6 +126,7 @@ public final class PikPakParser {
         public String title = "";
         public String shareStatus = "";
         public String shareStatusText = "";
+        public String passCodeToken = "";
         public boolean truncated;
         public int foldersScanned;
         public List<PFile> files = new ArrayList<>();
@@ -176,6 +177,8 @@ public final class PikPakParser {
                     if (st != null && !st.isEmpty()) res.shareStatus = st;
                     String stText = Devalue.str(lr.meta.get("share_status_text"));
                     if (stText != null && !stText.isEmpty()) res.shareStatusText = stText;
+                    String pct = Devalue.str(lr.meta.get("pass_code_token"));
+                    if (pct != null && !pct.isEmpty() && res.passCodeToken.isEmpty()) res.passCodeToken = pct;
                     if (lr.truncated) res.truncated = true;
                     for (PFile f : lr.children) {
                         if (f.isFolder()) {
@@ -261,6 +264,10 @@ public final class PikPakParser {
             if (title != null && !title.isEmpty() && out.meta.get("title") == null) {
                 out.meta.put("title", title);
             }
+            String pct = Devalue.str(vm.get("pass_code_token"));
+            if (pct != null && !pct.isEmpty() && out.meta.get("pass_code_token") == null) {
+                out.meta.put("pass_code_token", pct);
+            }
             List<Object> filesRaw = Devalue.asList(vm.get("files"));
             if (filesRaw == null || filesRaw.isEmpty()) continue;
             List<PFile> good = new ArrayList<>();
@@ -310,8 +317,20 @@ public final class PikPakParser {
     }
 
     private static LevelResult fetchLevel(String sid, String fid, Proxy proxy) throws Exception {
-        String url = "https://mypikpak.com/s/" + sid + (fid != null ? "/" + fid : "");
-        String html = Http.getString(url, proxy, Http.DEFAULT_UA, null, 15000);
-        return parseLevelHtml(html, fid);
+        String suffix = "/s/" + sid + (fid != null ? "/" + fid : "");
+        Exception last = null;
+        try {
+            String html = Http.getString("https://pikpakdrive.com" + suffix, null, Http.DEFAULT_UA, null, 12000);
+            return parseLevelHtml(html, fid);
+        } catch (Exception e) {
+            last = e;
+        }
+        try {
+            String html = Http.getString("https://mypikpak.com" + suffix, proxy, Http.DEFAULT_UA, null, 12000);
+            return parseLevelHtml(html, fid);
+        } catch (Exception e) {
+            last = e;
+        }
+        throw last != null ? last : new Exception("fetchLevel failed");
     }
 }
