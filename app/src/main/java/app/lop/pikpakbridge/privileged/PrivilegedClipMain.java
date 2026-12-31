@@ -94,7 +94,6 @@ public final class PrivilegedClipMain {
         Context wrapped = new android.content.ContextWrapper(sysCtx) {
             @Override public String getPackageName() { return "com.android.shell"; }
             @Override public String getOpPackageName() { return "com.android.shell"; }
-            @Override public String getBasePackageName() { return "com.android.shell"; }
         };
         ClipboardManager cm = null;
         try {
