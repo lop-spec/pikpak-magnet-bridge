@@ -1,0 +1,453 @@
+package app.lop.pikpakbridge.core;
+
+import android.net.Uri;
+
+import app.lop.pikpakbridge.model.Candidate;
+import app.lop.pikpakbridge.util.Http;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserFactory;
+
+import java.io.StringReader;
+import java.net.Proxy;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public final class MagnetMatcher {
+    private static final String[] TRACKERS = {
+            "udp://tracker.opentrackr.org:1337/announce",
+            "udp://tracker.openbittorrent.com:6969/announce",
+            "http://tracker.openbittorrent.com:80/announce"
+    };
+    private static final Set<String> NOISE = new HashSet<>(Arrays.asList(
+            "the", "and", "from", "with", "www", "net", "com", "org", "mp4", "mkv", "avi", "mov", "flv", "wmv",
+            "1080p", "720p", "2160p", "4k", "8k", "x264", "x265", "h264", "h265", "hevc", "aac", "ac3", "flac",
+            "bluray", "webrip", "web", "dl", "hdrip", "dvdrip", "repack", "proper", "tutsnode", "hd", "10bit", "60fps"));
+    private static final Pattern CODE_PATTERN = Pattern.compile("\\b([A-Za-z]{2,8})[-_ ]?(\\d{3,5})\\b");
+    private static final Pattern HTML_MAGNET = Pattern.compile("magnet:\\?xt=urn:btih:[A-Za-z0-9]+(?:&[^\\s\"'<>]*)?", Pattern.CASE_INSENSITIVE);
+
+    public static class Options {
+        public boolean useApibay = true;
+        public boolean useDmhy = false;
+        public boolean includeNonExact = false;
+        public String proxyHost = "";
+        public int proxyPort = 0;
+        public boolean proxySocks = false;
+        public String customSearchUrlTemplate = "";
+    }
+
+    private static Proxy proxyFor(Options o) {
+        return Http.buildProxy(o.proxyHost, o.proxyPort, o.proxySocks);
+    }
+
+    public static class InnerFile {
+        public String path;
+        public long size;
+        public InnerFile(String path, long size) { this.path = path; this.size = size; }
+    }
+
+    public static List<String> buildQueries(String fileName) {
+        Set<String> out = new LinkedHashSet<>();
+        String base = stripExt(fileName);
+        Matcher cm = CODE_PATTERN.matcher(base);
+        if (cm.find()) {
+            String a = cm.group(1).toUpperCase(Locale.US);
+            String b = cm.group(2);
+            out.add(a + "-" + b);
+            out.add(a + " " + b);
+        }
+        String cleaned = base.replaceAll("https?://\\S+", " ")
+                .replaceAll("(?i)^[a-z0-9-]+\\.(?:com|net|org|xyz|cc|me)\\s*[-_ ]?", "")
+                .replaceAll("\\[[^\\]]*\\.(?:com|net|org)[^\\]]*\\]", " ")
+                .replaceAll("(?i)[\\u4e00-\\u9fa5]*(?:高清|超清|中字|字幕|完整版|视频课程|视频教程|教程视频)", " ")
+                .trim();
+        String wordsSrc = cleaned.replaceAll("\\[[^\\]]{0,20}\\]", " ");
+        List<String> tokens = new ArrayList<>();
+        Matcher wm = Pattern.compile("[A-Za-z0-9]{2,}").matcher(wordsSrc);
+        while (wm.find()) {
+            String w = wm.group();
+            if (!NOISE.contains(w.toLowerCase(Locale.US))) tokens.add(w);
+        }
+        if (!tokens.isEmpty()) {
+            List<String> top = tokens.subList(0, Math.min(4, tokens.size()));
+            out.add(join(" ", top));
+            if (tokens.size() > 2) {
+                out.add(join(" ", tokens.subList(0, Math.min(3, tokens.size()))));
+            }
+        } else {
+            String simpleCn = cleaned.replaceAll("\\s+", " ").trim();
+            if (!simpleCn.isEmpty()) out.add(simpleCn.length() > 30 ? simpleCn.substring(0, 30) : simpleCn);
+        }
+        return new ArrayList<>(out);
+    }
+
+    private static String join(String sep, List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(sep);
+            sb.append(list.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static String stripExt(String name) {
+        int i = name.lastIndexOf('.');
+        if (i > 0 && name.length() - i <= 6) return name.substring(0, i);
+        return name;
+    }
+
+    public static List<Candidate> match(String targetName, long targetSize, String customQuery, Options options, List<String> logs) {
+        List<Candidate> pool = new ArrayList<>();
+        List<String> queries = new ArrayList<>();
+        if (customQuery != null && !customQuery.trim().isEmpty()) {
+            queries.add(customQuery.trim());
+        } else {
+            queries.addAll(buildQueries(targetName));
+        }
+        logs.add("目标文件: " + targetName + " (" + targetSize + " B / " + PFileFmt(targetSize) + ")");
+        if (queries.isEmpty()) {
+            logs.add("无法从文件名提取有效搜索词。");
+            return pool;
+        }
+        logs.add("尝试搜索词: " + join(" | ", queries.subList(0, Math.min(3, queries.size()))));
+
+        if (options.useApibay) {
+            Proxy directProxy = null; // apibay works direct on mainland Wi-Fi; use configured proxy only if set explicitly by user preference
+            for (int qi = 0; qi < Math.min(2, queries.size()); qi++) {
+                String q = queries.get(qi);
+                List<ApItem> items;
+                try {
+                    items = apibaySearch(q, directProxy);
+                } catch (Exception e) {
+                    logs.add("Apibay 搜索失败(" + q + "): " + e.getMessage());
+                    continue;
+                }
+                logs.add("Apibay [" + q + "] 返回 " + items.size() + " 个候选种子");
+                List<ApItem> check = selectTorrentsToInspect(items, 12);
+                pool.addAll(inspectApibay(check, targetName, targetSize, directProxy, logs));
+                if (hasExactMatch(pool, targetName)) break;
+            }
+        }
+
+        if (options.useDmhy) {
+            Proxy dmhyProxy = proxyFor(options);
+            for (int qi = 0; qi < Math.min(2, queries.size()); qi++) {
+                String q = queries.get(qi);
+                try {
+                    List<Candidate> d = dmhySearch(q, targetName, targetSize, dmhyProxy, options);
+                    logs.add("DMHY [" + q + "] 解析候选 " + d.size() + " 条(代理=" + (dmhyProxy != null) + ")");
+                    pool.addAll(d);
+                } catch (Exception e) {
+                    logs.add("DMHY 搜索失败(" + q + "): " + e.getMessage() + (dmhyProxy == null ? " (国内直连常超时，可配置HTTP代理)" : ""));
+                }
+            }
+        }
+
+        if (options.customSearchUrlTemplate != null && options.customSearchUrlTemplate.contains("{q}")) {
+            Proxy px = proxyFor(options);
+            String q = queries.get(0);
+            String url = options.customSearchUrlTemplate.replace("{q}", urlEnc(q));
+            try {
+                String html = Http.getString(url, px, Http.DEFAULT_UA, null, 12000);
+                List<Candidate> c = parseHtmlMagnets(html, targetName, targetSize, options);
+                logs.add("自定义搜索源返回磁力 " + c.size() + " 条");
+                pool.addAll(c);
+            } catch (Exception e) {
+                logs.add("自定义搜索源失败: " + e.getMessage());
+            }
+        }
+
+        Map<String, Candidate> dedup = new LinkedHashMap<>();
+        for (Candidate c : pool) {
+            Candidate prev = dedup.get(c.magnet);
+            if (prev == null || c.score > prev.score) dedup.put(c.magnet, c);
+        }
+        List<Candidate> out = new ArrayList<>(dedup.values());
+        out.sort((a, b) -> {
+            if (a.exactSize != b.exactSize) return a.exactSize ? -1 : 1;
+            int ns = Integer.compare(b.nameScore, a.nameScore);
+            if (a.exactSize && ns != 0) return ns;
+            if (b.score != a.score) return Integer.compare(b.score, a.score);
+            return Long.compare(b.seeders, a.seeders);
+        });
+        if (!options.includeNonExact) {
+            List<Candidate> filtered = new ArrayList<>();
+            for (Candidate c : out) if (c.exactSize || c.totalSizeMatch) filtered.add(c);
+            out = filtered;
+        }
+        long exactCount = out.stream().filter(c -> c.exactSize).count();
+        logs.add("匹配结果: 精确字节匹配 " + exactCount + " 个，展示候选共 " + out.size() + " 个（可开启“显示大小不同的同名候选”查看更多）。");
+        return out;
+    }
+
+    private static String PFileFmt(long size) {
+        return app.lop.pikpakbridge.model.PFile.formatSize(size);
+    }
+
+    private static boolean hasExactMatch(List<Candidate> pool, String targetName) {
+        for (Candidate c : pool) {
+            if (c.exactSize && c.nameScore >= 35) return true;
+        }
+        return false;
+    }
+
+    private static String urlEnc(String s) {
+        try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
+    }
+
+    public static String buildMagnet(String infoHash, String displayName) {
+        StringBuilder sb = new StringBuilder("magnet:?xt=urn:btih:").append(infoHash.trim().toLowerCase(Locale.US));
+        if (displayName != null && !displayName.trim().isEmpty()) {
+            sb.append("&dn=").append(urlEnc(displayName.trim()).replace("+", "%20"));
+        }
+        for (String t : TRACKERS) {
+            sb.append("&tr=").append(urlEnc(t));
+        }
+        return sb.toString();
+    }
+
+    private static class ApItem {
+        String id, name, hash;
+        long size, seeders, numFiles;
+    }
+
+    private static List<ApItem> apibaySearch(String q, Proxy proxy) throws Exception {
+        String body = Http.getString("https://apibay.org/q.php?q=" + urlEnc(q), proxy, Http.DEFAULT_UA, null, 10000);
+        JSONArray arr = new JSONArray(body);
+        List<ApItem> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null || "0".equals(o.optString("id"))) continue;
+            ApItem it = new ApItem();
+            it.id = o.optString("id");
+            it.name = o.optString("name");
+            it.hash = o.optString("info_hash");
+            it.size = o.optLong("size", 0);
+            it.seeders = o.optLong("seeders", 0);
+            it.numFiles = o.optLong("num_files", 0);
+            if (!it.hash.isEmpty() && it.hash.length() >= 32) out.add(it);
+        }
+        return out;
+    }
+
+    private static List<ApItem> selectTorrentsToInspect(List<ApItem> items, int max) {
+        List<ApItem> first = new ArrayList<>(items.subList(0, Math.min(items.size(), 7)));
+        List<ApItem> bySeed = new ArrayList<>(items);
+        bySeed.sort((a, b) -> Long.compare(b.seeders, a.seeders));
+        Set<String> seen = new HashSet<>();
+        List<ApItem> out = new ArrayList<>();
+        for (ApItem a : first) if (seen.add(a.id)) out.add(a);
+        for (ApItem a : bySeed) {
+            if (out.size() >= max) break;
+            if (seen.add(a.id)) out.add(a);
+        }
+        return out;
+    }
+
+    private static List<InnerFile> apibayFiles(String id, Proxy proxy) throws Exception {
+        String body = Http.getString("https://apibay.org/f.php?id=" + urlEnc(id), proxy, Http.DEFAULT_UA, null, 10000);
+        JSONArray arr = new JSONArray(body);
+        List<InnerFile> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            JSONArray names = o.optJSONArray("name");
+            JSONArray sizes = o.optJSONArray("size");
+            if (names == null || sizes == null) continue;
+            for (int j = 0; j < Math.min(names.length(), sizes.length()); j++) {
+                out.add(new InnerFile(names.optString(j).replace("\\", "/"), sizes.optLong(j)));
+            }
+        }
+        return out;
+    }
+
+    private static List<Candidate> inspectApibay(List<ApItem> torrents, String targetName, long targetSize, Proxy proxy, List<String> logs) {
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        List<Future<List<Candidate>>> futs = new ArrayList<>();
+        for (ApItem t : torrents) {
+            futs.add(pool.submit(() -> {
+                List<Candidate> local = new ArrayList<>();
+                try {
+                    List<InnerFile> files = apibayFiles(t.id, proxy);
+                    InnerFile bestExact = null;
+                    int bestNameScore = -1;
+                    for (InnerFile f : files) {
+                        if (f.size == targetSize && f.size > 0) {
+                            String innerBase = stripExt(lastSegment(f.path));
+                            int ns = similarity(targetName, innerBase);
+                            if (ns > bestNameScore) { bestNameScore = ns; bestExact = f; }
+                        }
+                    }
+                    if (bestExact != null) {
+                        String label = "精确字节匹配 (" + bestExact.size + " B" + (bestNameScore >= 45 ? "，文件名吻合" : "，仅大小吻合") + ")";
+                        local.add(new Candidate(
+                                buildMagnet(t.hash, bestExact.path.isEmpty() ? t.name : lastSegment(bestExact.path)),
+                                t.hash, t.name, bestExact.path, bestExact.size,
+                                true, true, Math.max(bestNameScore, 30), t.seeders,
+                                "apibay", label, targetName));
+                    } else if (t.size == targetSize && targetSize > 0) {
+                        local.add(new Candidate(
+                                buildMagnet(t.hash, t.name), t.hash, t.name, t.name, t.size,
+                                false, true, similarity(targetName, stripExt(t.name)), t.seeders,
+                                "apibay", "总包大小相等", targetName));
+                    } else {
+                        int ns = similarity(targetName, stripExt(t.name));
+                        if (ns >= 40) {
+                            local.add(new Candidate(
+                                    buildMagnet(t.hash, t.name), t.hash, t.name, t.name, t.size,
+                                    false, false, ns, t.seeders, "apibay", "同名近似(大小不同)", targetName));
+                        }
+                    }
+                } catch (Exception ignored) {}
+                return local;
+            }));
+        }
+        List<Candidate> out = new ArrayList<>();
+        for (Future<List<Candidate>> f : futs) {
+            try { out.addAll(f.get()); } catch (Exception ignored) {}
+        }
+        pool.shutdownNow();
+        return out;
+    }
+
+    private static String lastSegment(String p) {
+        int i = p.lastIndexOf('/');
+        return i >= 0 ? p.substring(i + 1) : p;
+    }
+
+    private static List<Candidate> dmhySearch(String q, String targetName, long targetSize, Proxy proxy, Options opt) throws Exception {
+        String xml = Http.getString("https://share.dmhy.org/topics/rss/rss.xml?keyword=" + urlEnc(q), proxy, Http.DEFAULT_UA, null, 14000);
+        return parseDmhyXml(xml, targetName, targetSize, opt);
+    }
+
+    static List<Candidate> parseDmhyXml(String xml, String targetName, long targetSize, Options opt) throws Exception {
+        XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
+        XmlPullParser parser = factory.newPullParser();
+        parser.setInput(new StringReader(xml));
+        List<Candidate> out = new ArrayList<>();
+        int event = parser.getEventType();
+        String title = null, link = null, magnet = null, lengthAttr = null;
+        boolean inItem = false;
+        while (event != XmlPullParser.END_DOCUMENT) {
+            String tag = parser.getName();
+            if (event == XmlPullParser.START_TAG) {
+                if ("item".equals(tag)) {
+                    inItem = true; title = null; link = null; magnet = null; lengthAttr = null;
+                } else if (inItem && "enclosure".equals(tag)) {
+                    String u = parser.getAttributeValue(null, "url");
+                    lengthAttr = parser.getAttributeValue(null, "length");
+                    if (u != null && u.startsWith("magnet:")) magnet = u;
+                }
+            } else if (event == XmlPullParser.TEXT) {
+                if (inItem && tag != null) {
+                    String text = parser.getText();
+                    if ("title".equals(tag)) title = text;
+                    else if ("link".equals(tag)) link = text;
+                    else if (text != null && text.contains("magnet:?xt=")) {
+                        Matcher m = HTML_MAGNET.matcher(text);
+                        if (m.find()) magnet = m.group();
+                    }
+                }
+            } else if (event == XmlPullParser.END_TAG && "item".equals(tag) && inItem) {
+                inItem = false;
+                if (magnet != null) {
+                    String btih = extractBtih(magnet);
+                    long len = parseLongSafe(lengthAttr, 0);
+                    boolean exact = len > 0 && len == targetSize;
+                    if (exact || opt.includeNonExact) {
+                        int ns = similarity(targetName, title == null ? "" : stripExt(title));
+                        out.add(new Candidate(magnet, btih, title, title, len, exact, false, ns, 0, "dmhy",
+                                exact ? "RSS长度精确匹配" : "中文RSS候选(未核字节大小)", targetName));
+                    }
+                }
+            }
+            event = parser.next();
+        }
+        return out;
+    }
+
+    private static long parseLongSafe(String s, long def) {
+        try { return Long.parseLong(s.trim()); } catch (Exception e) { return def; }
+    }
+
+    private static String extractBtih(String magnet) {
+        Matcher m = Pattern.compile("xt=urn:btih:([A-Za-z0-9]+)", Pattern.CASE_INSENSITIVE).matcher(magnet);
+        return m.find() ? m.group(1) : "";
+    }
+
+    static List<Candidate> parseHtmlMagnets(String html, String targetName, long targetSize, Options opt) {
+        List<Candidate> out = new ArrayList<>();
+        Matcher m = HTML_MAGNET.matcher(html);
+        Set<String> seen = new HashSet<>();
+        while (m.find()) {
+            String mag = m.group(1) != null && !m.group(1).isEmpty() ? m.group() : m.group();
+            mag = mag.replace("&amp;", "&");
+            String btih = extractBtih(mag);
+            if (btih.isEmpty() || !seen.add(btih.toLowerCase(Locale.US))) continue;
+            int end = Math.min(html.length(), m.end() + 600);
+            String ctx = stripTags(html.substring(Math.max(0, m.start() - 200), end));
+            long approx = parseApproxSize(ctx);
+            boolean exact = approx > 0 && approx == targetSize;
+            int ns = similarity(targetName, ctx);
+            if (exact || opt.includeNonExact || ns >= 45) {
+                out.add(new Candidate(mag, btih, ctx.substring(0, Math.min(100, ctx.length())), ctx, approx,
+                        exact, false, ns, 0, "custom-html", exact ? "网页大小吻合" : "网页磁力候选", targetName));
+            }
+        }
+        return out;
+    }
+
+    private static String stripTags(String s) {
+        return s.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+    }
+
+    private static long parseApproxSize(String ctx) {
+        Matcher m = Pattern.compile("(?i)(\\d+(?:\\.\\d+)?)\\s*(GB|GiB|MB|MiB)\\b").matcher(ctx);
+        if (m.find()) {
+            double v = Double.parseDouble(m.group(1));
+            String u = m.group(2).toUpperCase(Locale.US);
+            long mult = u.startsWith("G") ? 1024L * 1024 * 1024 : 1024L * 1024;
+            return (long) (v * mult);
+        }
+        return 0;
+    }
+
+    static int similarity(String a, String b) {
+        String x = normalize(a), y = normalize(b);
+        if (x.isEmpty() || y.isEmpty()) return 0;
+        if (x.equals(y)) return 100;
+        Map<String, Integer> grams = new HashMap<>();
+        for (int i = 0; i < x.length() - 1; i++) grams.put(x.substring(i, i + 2), 1);
+        int hit = 0;
+        Set<String> yg = new HashSet<>();
+        for (int i = 0; i < y.length() - 1; i++) yg.add(y.substring(i, i + 2));
+        for (String k : yg) if (grams.containsKey(k)) hit++;
+        int denom = Math.max(1, (Math.max(0, x.length() - 1) + yg.size()));
+        int score = Math.min(99, (int) Math.round(200.0 * hit / denom));
+        if (x.contains(y) || y.contains(x)) score = Math.max(score, 85);
+        return score;
+    }
+
+    private static String normalize(String s) {
+        if (s == null) return "";
+        return stripExt(s).toLowerCase(Locale.US).replaceAll("[^a-z0-9\\u4e00-\\u9fa5]", "");
+    }
+}
